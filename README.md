@@ -6,9 +6,9 @@ The Tender Reporting Service is the reporting read side of the Tender subsystem.
 
 The skeleton is built: configuration, the schema and its roles, the HTTP router with its identity checks and problem responses, the probes, the metrics, the peer health probe, the four binaries and the CI.
 
-None of the six operations of `api/openapi.yaml` is built. `NotBuilt` in [internal/adapter/inbound/http/routes.go](internal/adapter/inbound/http/routes.go) lists all of them, and each answers 501 behind the identity chain. The parity test fails until a route is registered or listed there. The Hurl suite and Schemathesis read the list, so a route comes under test without another edit.
+The three mesh operations of `api/openapi.yaml` are built: the rebuild request, the rebuild status and the read-model deletion. `NotBuilt` in [internal/adapter/inbound/http/routes.go](internal/adapter/inbound/http/routes.go) lists the three report operations, and each answers 501 behind the identity chain. The parity test fails until a route is registered or listed there. The Hurl suite and Schemathesis read the list, so a route comes under test without another edit.
 
-The consumers of `tender-reporting-q` and `wf-workflow-reporting-q` apply every consumed event to the read model, and the inbox prune job is built. Not built: the rebuild runner, the reports, the progress and workload views, the tenant deletion, the Helm chart (`deploy/`) and the alert rules.
+The consumers of `tender-reporting-q` and `wf-workflow-reporting-q` apply every consumed event to the read model, and the inbox prune job and the rebuild runner are built. Not built: the reports, the progress and workload views, the Helm chart (`deploy/`) and the alert rules.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ The platform libraries are private modules of the organisation. Set `GOPRIVATE=g
 | Binary | Command | Role |
 | :--- | :--- | :--- |
 | `cmd/server` | `server` | The API on `HTTP_PORT` and the metrics on `METRICS_PORT` |
-| `cmd/worker` | `worker` | The queue consumers, the probes and metrics; the rebuild runner is not built yet |
+| `cmd/worker` | `worker` | The queue consumers, the rebuild runner, the probes and metrics |
 | `cmd/jobs` | `jobs <name>` | One run of a CronJob. It exits `2` for an unknown name |
 | `cmd/migrate` | `migrate` | The service migrations, then the platform-events inbox migrations, over a direct database connection |
 

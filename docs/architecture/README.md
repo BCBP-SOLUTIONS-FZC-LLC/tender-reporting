@@ -31,7 +31,7 @@ The Tender Reporting Service is one Go module with four binaries. Its design is 
 ```
 internal/core/domain/<package>/     entities, error codes
 internal/core/port/                 interfaces the core needs
-internal/core/service/<package>/    use cases (not built yet)
+internal/core/service/<package>/    use cases (ingest, rebuild, tenant)
 internal/adapter/inbound/http/      handlers
 internal/adapter/inbound/events/    queue consumers (not built yet)
 internal/adapter/outbound/<name>/   adapters, with sqlc output in postgres/<package>/sqlcgen/
@@ -41,7 +41,7 @@ Dependencies point inward: an adapter depends on ports and the domain, a service
 
 ## Routes not built
 
-`NotBuilt` in `internal/adapter/inbound/http/routes.go` lists the operations of `api/openapi.yaml` that have no handler yet. All six are listed, and each answers 501 behind the identity chain. A test checks that every spec operation is either built or listed, and that no built route is also listed. The Hurl coverage count and the Schemathesis run take their operations from the same list.
+`NotBuilt` in `internal/adapter/inbound/http/routes.go` lists the operations of `api/openapi.yaml` that have no handler yet. The three report routes are listed, and each answers 501 behind the identity chain. A test checks that every spec operation is either built or listed, and that no built route is also listed. The Hurl coverage count and the Schemathesis run take their operations from the same list.
 
 ## Shared packages
 

@@ -220,16 +220,21 @@ func TestClaimSkipsADeletedTenantAndAHeldLease(t *testing.T) {
 func blockedBy(t *testing.T, holder int32) {
 	t.Helper()
 	conn := admin(t)
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(30 * time.Second)
+	for {
 		var n int
 		require.NoError(t, conn.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, holder).Scan(&n))
 		if n > 0 {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-tick.C:
+		case <-deadline:
+			require.FailNow(t, "no backend waited for the lock")
+		}
 	}
-	require.FailNow(t, "no backend waited for the lock")
 }
 
 func TestTheExclusiveLockWaitsForAnEventTransactionInFlightAndNotForAnotherEvent(t *testing.T) {

@@ -7,7 +7,7 @@ The Tender Reporting Service is one Go module with four binaries. It is the repo
 | Binary | Runs as | Does |
 | :--- | :--- | :--- |
 | `cmd/server` | `tender-reporting` Deployment | The HTTP API under `/api/v1` and `/api/v1/internal`, the probes, and metrics on a separate port |
-| `cmd/worker` | `tender-reporting-worker` Deployment | The probes and metrics, and the consumers of the two queues. The rebuild runner is added here and is not built yet |
+| `cmd/worker` | `tender-reporting-worker` Deployment | The probes and metrics, and the consumers of the two queues. The rebuild runner runs here: it reads the Tender Service's export and the engine's open tasks |
 | `cmd/jobs` | CronJob | Runs one named job and exits. The inbox prune is built |
 | `cmd/migrate` | The pre-upgrade Job | Applies the service migrations, then the platform-events inbox migrations |
 
@@ -42,7 +42,7 @@ Dependencies point inward: an adapter depends on ports and the domain, a service
 | :--- | :--- |
 | `internal/config` | Every variable per workload; secrets are read from mounted files |
 | `internal/core/domain/errcode` | The error catalogue of LLD §4.8 |
-| `internal/adapter/inbound/http` | The router, the identity middleware, problem responses (RFC 9457), probes and route registration. `NotBuilt` lists the operations of the spec not built yet; all six are listed |
+| `internal/adapter/inbound/http` | The router, the identity middleware, problem responses (RFC 9457), probes and route registration. `NotBuilt` lists the operations of the spec not built yet; the three report routes are listed |
 | `internal/adapter/outbound/postgres` | The pools with the start-up check of each pool's role, the transaction runner and the migration runner |
 | `internal/adapter/outbound/peer` | The `/healthz` probe of each peer |
 | `internal/adapter/outbound/metrics` | The service collectors and the Pushgateway push |

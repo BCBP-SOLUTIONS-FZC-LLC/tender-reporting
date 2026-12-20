@@ -125,7 +125,7 @@ func TestStartRebuildRefusesABodyThatIsNotARebuildRequest(t *testing.T) {
 	tenant := uuid.New()
 	path := "/api/v1/internal/tenants/" + tenant.String() + "/rebuild"
 
-	for _, body := range []string{`{"cutoff":"yesterday"}`, `{"cutoff":null}`, `{"cutoff":5}`, `null`,`{"cutoff":"2026-12-01T10:00:00Z","extra":1}`, `[]`, `{"cutoff":"2026-12-01T10:00:00Z"} {}`, `nope`} {
+	for _, body := range []string{`{"cutoff":"yesterday"}`, `{"cutoff":null}`, `{"cutoff":5}`, `null`, `{"cutoff":"2026-12-01T10:00:00Z","extra":1}`, `[]`, `{"cutoff":"2026-12-01T10:00:00Z"} {}`, `nope`} {
 		w := sendBody(r, "POST", path, body, asCaller(tenant, "ops/operator"))
 
 		assert.Equal(t, http.StatusBadRequest, w.Code, body)

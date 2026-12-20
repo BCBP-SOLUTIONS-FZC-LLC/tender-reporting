@@ -110,7 +110,7 @@ func startPeers() *fakePeers {
 		writeJSON(w, map[string]any{"items": items, "next_cursor": nil})
 	})
 	f.Server = httptest.NewServer(mux)
-	f.url = f.Server.URL
+	f.url = f.URL
 	return f
 }
 
