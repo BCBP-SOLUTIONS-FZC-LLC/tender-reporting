@@ -1,0 +1,372 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/postgres"
+	rmstore "github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/postgres/readmodel"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/domain/readmodel"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
+)
+
+// storeRig applies commands for one tenant of its own through the worker pool, one transaction per call.
+type storeRig struct {
+	t      *testing.T
+	tx     *postgres.Transactor
+	store  *rmstore.Store
+	tenant uuid.UUID
+}
+
+func newStoreRig(t *testing.T) *storeRig {
+	t.Helper()
+	pool, err := openPool(t, postgres.RoleWorker, postgres.PoolSpec{Name: "worker", Role: postgres.RoleWorker, TenantScoped: true}, testDatabase)
+	require.NoError(t, err)
+	return &storeRig{t: t, tx: postgres.NewTransactor(pool, port.NopMetrics{}), store: rmstore.New(pool), tenant: newID()}
+}
+
+func (r *storeRig) apply(generation int32, cmds ...readmodel.Command) {
+	r.t.Helper()
+	require.NoError(r.t, r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+		for _, c := range cmds {
+			if err := r.store.Apply(ctx, r.tenant, generation, c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}
+
+func (r *storeRig) query(sql string, dest ...any) {
+	r.t.Helper()
+	require.NoError(r.t, admin(r.t).QueryRow(context.Background(), sql, r.tenant).Scan(dest...), sql)
+}
+
+func (r *storeRig) queryArgs(sql string, args []any, dest ...any) {
+	r.t.Helper()
+	require.NoError(r.t, admin(r.t).QueryRow(context.Background(), sql, append([]any{r.tenant}, args...)...).Scan(dest...), sql)
+}
+
+func sptr(s string) *string { return &s }
+
+var (
+	t0 = time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	t1 = t0.Add(24 * time.Hour)
+	t2 = t0.Add(48 * time.Hour)
+)
+
+func TestTenderGroupsGuardOnTheirOwnSequence(t *testing.T) {
+	r := newStoreRig(t)
+	tender := newID()
+	client, other := newID(), newID()
+	r.apply(1,
+		readmodel.TenderDetails{TenderID: tender, Seq: 5, ClientID: &client, Sector: sptr("energy"), EstimatedValue: sptr("10.50"), Currency: sptr("USD")},
+		readmodel.TenderState{TenderID: tender, Seq: 3, State: "active", StateChangedAt: t0},
+		readmodel.TenderDepartments{TenderID: tender, Seq: 4, Version: 2, SharedDepartmentIDs: []uuid.UUID{other}},
+	)
+
+	// Older sequences change nothing; an equal one replaces its group whole.
+	r.apply(1,
+		readmodel.TenderDetails{TenderID: tender, Seq: 4, Sector: sptr("rail")},
+		readmodel.TenderState{TenderID: tender, Seq: 2, State: "lost", StateChangedAt: t1},
+		readmodel.TenderDepartments{TenderID: tender, Seq: 3, Version: 1, SharedDepartmentIDs: []uuid.UUID{}},
+	)
+	var sector, state *string
+	var value *string
+	var shared []uuid.UUID
+	var detailsSeq, stateSeq, deptSeq, deptVersion int64
+	read := `SELECT sector, state, estimated_value::text, shared_department_ids, details_seq, state_seq, departments_seq, departments_version
+		FROM rm_tender WHERE tenant_id = $1 AND tender_id = '` + tender.String() + `'`
+	r.query(read, &sector, &state, &value, &shared, &detailsSeq, &stateSeq, &deptSeq, &deptVersion)
+	assert.Equal(t, "energy", *sector)
+	assert.Equal(t, "active", *state)
+	assert.Equal(t, "10.50", *value)
+	assert.Equal(t, []uuid.UUID{other}, shared)
+	assert.Equal(t, []int64{5, 3, 4, 2}, []int64{detailsSeq, stateSeq, deptSeq, deptVersion})
+
+	r.apply(1, readmodel.TenderDetails{TenderID: tender, Seq: 5, Region: sptr("emea")}, readmodel.TenderState{TenderID: tender, Seq: 7, State: "won", StateChangedAt: t1})
+	r.query(read, &sector, &state, &value, &shared, &detailsSeq, &stateSeq, &deptSeq, &deptVersion)
+	assert.Nil(t, sector, "the details group is replaced whole, so an absent field is null")
+	assert.Nil(t, value)
+	assert.Equal(t, "won", *state)
+	assert.Equal(t, int64(7), stateSeq)
+}
+
+func TestReceivedAtIsSetOnceWhateverTheOrder(t *testing.T) {
+	r := newStoreRig(t)
+	tender := newID()
+
+	r.apply(1, readmodel.TenderReceived{TenderID: tender, ReceivedAt: t1})
+	r.apply(1, readmodel.TenderReceived{TenderID: tender, ReceivedAt: t0}, readmodel.TenderState{TenderID: tender, Seq: 1, State: "received", StateChangedAt: t0})
+
+	var received time.Time
+	r.queryArgs(`SELECT received_at FROM rm_tender WHERE tenant_id = $1 AND tender_id = $2`, []any{tender}, &received)
+	assert.True(t, received.Equal(t1), "the first received_at stands, outside the sequence guard")
+}
+
+func TestRestrictedIsOnlyEverSetAndReachesTheOutcomeRowInEitherOrder(t *testing.T) {
+	r := newStoreRig(t)
+	early, late := newID(), newID()
+	outcome := func(tender uuid.UUID, seq int64, restricted bool) readmodel.Outcome {
+		return readmodel.Outcome{
+			OutcomeID: newID(), TenderID: tender, FinalState: "won", ClosedOn: t0, BidCostByCategory: map[string]string{},
+			Competitors: []readmodel.Competitor{}, Restricted: restricted, RecordVersion: 1, Seq: seq,
+		}
+	}
+	// The outcome arrives first, then the restriction.
+	oc := outcome(early, 1, false)
+	r.apply(1, oc, readmodel.TenderRestricted{TenderID: early})
+	// The restriction arrives first, then an outcome that does not carry the flag.
+	r.apply(1, readmodel.TenderRestricted{TenderID: late}, outcome(late, 1, false))
+	// A later, unrestricted outcome never clears it.
+	oc.Seq, oc.Restricted = 2, false
+	r.apply(1, oc)
+
+	for _, tender := range []uuid.UUID{early, late} {
+		var tenderRestricted, outcomeRestricted bool
+		r.queryArgs(`SELECT t.restricted, o.restricted FROM rm_tender t JOIN rm_outcome o USING (tenant_id, generation, tender_id)
+			WHERE t.tenant_id = $1 AND t.tender_id = $2`, []any{tender}, &tenderRestricted, &outcomeRestricted)
+		assert.True(t, tenderRestricted)
+		assert.True(t, outcomeRestricted)
+	}
+}
+
+func TestAbandonmentFirstCreatesTheRowAndALaterEventFillsOnlyEmptyColumns(t *testing.T) {
+	r := newStoreRig(t)
+	tender, deliverable, stage, dept, pkg := newID(), newID(), newID(), newID(), newID()
+	read := func() (state string, seq int64, stageID, owner *uuid.UUID, key *string, version *int64, packageID *uuid.UUID) {
+		r.queryArgs(`SELECT state, seq, stage_id, owning_department_id, deliverable_key, record_version, package_id
+			FROM rm_deliverable WHERE tenant_id = $1 AND deliverable_id = $2`, []any{deliverable}, &state, &seq, &stageID, &owner, &key, &version, &packageID)
+		return
+	}
+
+	r.apply(1, readmodel.DeliverableAbandoned{DeliverableID: deliverable, TenderID: tender, StageID: stage, OwningDepartmentID: dept, OccurredAt: t1, Seq: 6})
+	state, seq, stageID, owner, key, version, _ := read()
+	assert.Equal(t, "abandoned", state)
+	assert.Equal(t, int64(6), seq)
+	assert.Equal(t, stage, *stageID)
+	assert.Equal(t, dept, *owner)
+	assert.Nil(t, key)
+	assert.Nil(t, version)
+
+	// The Deliverable's own older event fills the empty columns and leaves the state and the sequence.
+	older := readmodel.Deliverable{
+		DeliverableID: deliverable, TenderID: tender, StageID: stage, PackageID: &pkg, DeliverableKey: "technical_offer", OwningDepartmentID: dept,
+		ContributingDepartmentIDs: []uuid.UUID{}, State: "in_review", RecordVersion: 4, OccurredAt: t0, Seq: 5,
+	}
+	r.apply(1, older)
+	state, seq, _, _, key, version, packageID := read()
+	assert.Equal(t, "abandoned", state)
+	assert.Equal(t, int64(6), seq)
+	assert.Equal(t, "technical_offer", *key)
+	assert.Equal(t, pkg, *packageID)
+	assert.Nil(t, version, "the record version stays empty until an event at or above the sequence arrives")
+
+	newer := older
+	newer.State, newer.Seq, newer.RecordVersion, newer.PackageID = "approved", 8, 5, nil
+	r.apply(1, newer)
+	state, seq, _, _, _, version, packageID = read()
+	assert.Equal(t, "approved", state)
+	assert.Equal(t, int64(8), seq)
+	assert.Equal(t, int64(5), *version)
+	assert.Nil(t, packageID)
+
+	// An abandonment below the stored sequence changes nothing but fills nothing it already holds.
+	r.apply(1, readmodel.DeliverableAbandoned{DeliverableID: deliverable, TenderID: tender, StageID: newID(), OwningDepartmentID: newID(), OccurredAt: t2, Seq: 7})
+	state, seq, stageID, _, _, _, _ = read()
+	assert.Equal(t, "approved", state)
+	assert.Equal(t, int64(8), seq)
+	assert.Equal(t, stage, *stageID)
+}
+
+func TestSectionRecordAndOutcomeRowsKeepTheirNewestSequence(t *testing.T) {
+	r := newStoreRig(t)
+	tender, deliverable, section, record, outcome := newID(), newID(), newID(), newID(), newID()
+	r.apply(1,
+		readmodel.Section{SectionID: section, TenderID: tender, DeliverableID: deliverable, SectionState: "in_review", OccurredAt: t1, Seq: 4},
+		readmodel.Record{RecordID: record, RecordType: readmodel.RecordDecision, TenderID: tender, Kind: sptr("bid"), State: sptr("sealed"), OccurredAt: t1, Seq: 4},
+		readmodel.Outcome{
+			OutcomeID: outcome, TenderID: tender, FinalState: "withdrawn", BidCostAmount: sptr("900.00"), BidCostCurrency: sptr("EUR"),
+			BidCostHours: sptr("12.50"), BidCostByCategory: map[string]string{"travel": "400.00", "legal": "500.00"}, WithdrawnBy: sptr("counterparty"),
+			Currency: sptr("USD"), Sector: sptr("energy"), Region: sptr("emea"), ClosedOn: t1, SubmittedAt: &t0,
+			Competitors: []readmodel.Competitor{{Name: "Acme", Rank: new(int)}}, RecordVersion: 2, Seq: 4,
+		},
+	)
+	r.apply(1,
+		readmodel.Section{SectionID: section, TenderID: tender, DeliverableID: deliverable, SectionState: "draft", OccurredAt: t0, Seq: 3},
+		readmodel.Record{RecordID: record, RecordType: readmodel.RecordDecision, TenderID: tender, Kind: sptr("no_bid"), OccurredAt: t0, Seq: 3},
+		readmodel.Outcome{OutcomeID: outcome, TenderID: tender, FinalState: "lost", ClosedOn: t0, BidCostByCategory: map[string]string{}, Competitors: []readmodel.Competitor{}, RecordVersion: 1, Seq: 3},
+	)
+
+	var sectionState, kind, finalState, currency, withdrawnBy string
+	var amount, hours string
+	var categories, competitors json.RawMessage
+	var closed time.Time
+	r.queryArgs(`SELECT s.section_state, r.kind, o.final_state, o.bid_cost_currency, o.withdrawn_by, o.bid_cost_amount::text, o.bid_cost_hours::text,
+		o.bid_cost_by_category, o.competitors, o.closed_on::timestamptz
+		FROM rm_section s, rm_record r, rm_outcome o WHERE s.tenant_id = $1 AND r.tenant_id = $1 AND o.tenant_id = $1`,
+		nil, &sectionState, &kind, &finalState, &currency, &withdrawnBy, &amount, &hours, &categories, &competitors, &closed)
+	assert.Equal(t, "in_review", sectionState)
+	assert.Equal(t, "bid", kind)
+	assert.Equal(t, "withdrawn", finalState)
+	assert.Equal(t, "EUR", currency)
+	assert.Equal(t, "counterparty", withdrawnBy)
+	assert.Equal(t, "900.00", amount)
+	assert.Equal(t, "12.50", hours)
+	assert.JSONEq(t, `{"travel":"400.00","legal":"500.00"}`, string(categories))
+	assert.JSONEq(t, `[{"name":"Acme","rank":0}]`, string(competitors))
+}
+
+func TestExchangeRatesReplaceOnAnEqualOrHigherSettingsVersionOnly(t *testing.T) {
+	r := newStoreRig(t)
+	eur := readmodel.Rate{Currency: "EUR", Rate: "1.0850000000", AsOf: "2026-03-01"}
+	gbp := readmodel.Rate{Currency: "GBP", Rate: "1.2700000000", AsOf: "2026-03-02"}
+	r.apply(1, readmodel.ExchangeRates{BaseCurrency: sptr("USD"), Rates: []readmodel.Rate{eur}, SettingsVersion: 5})
+	r.apply(1, readmodel.ExchangeRates{BaseCurrency: sptr("AED"), Rates: []readmodel.Rate{gbp}, SettingsVersion: 4})
+
+	var base string
+	var rates json.RawMessage
+	var version int64
+	read := `SELECT base_currency, rates, settings_version FROM rm_exchange_rates WHERE tenant_id = $1 AND generation = 1`
+	r.query(read, &base, &rates, &version)
+	assert.Equal(t, "USD", base)
+	assert.JSONEq(t, `[{"currency":"EUR","rate":"1.0850000000","as_of":"2026-03-01"}]`, string(rates))
+	assert.Equal(t, int64(5), version)
+
+	r.apply(1, readmodel.ExchangeRates{Rates: []readmodel.Rate{gbp}, SettingsVersion: 5})
+	var baseNull *string
+	r.query(read, &baseNull, &rates, &version)
+	assert.Nil(t, baseNull, "an equal version replaces the whole row, base currency included")
+	assert.JSONEq(t, `[{"currency":"GBP","rate":"1.2700000000","as_of":"2026-03-02"}]`, string(rates))
+}
+
+type taskRow struct {
+	Assignees []uuid.UUID
+	Lead      *uuid.UUID
+	Due       *time.Time
+	Ended     *time.Time
+	Reason    *string
+	Deliver   *uuid.UUID
+}
+
+func (r *storeRig) task(id uuid.UUID) taskRow {
+	r.t.Helper()
+	var row taskRow
+	r.queryArgs(`SELECT assignee_user_ids, lead_user_id, due_at, ended_at, end_reason, deliverable_id FROM rm_task
+		WHERE tenant_id = $1 AND task_id = $2`, []any{id}, &row.Assignees, &row.Lead, &row.Due, &row.Ended, &row.Reason, &row.Deliver)
+	return row
+}
+
+func TestTaskEventsApplyWhateverTheirOrder(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	alice, bob, carol := newID(), newID(), newID()
+	mk := func(id uuid.UUID, holders ...uuid.UUID) readmodel.Task {
+		return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: holders}
+	}
+
+	// A claim and a reassignment before the creation: the creation then fills only what is empty.
+	early := newID()
+	r.apply(1, readmodel.TaskClaimed{Task: mk(early, alice), ClaimedBy: alice})
+	r.apply(1, readmodel.TaskReassigned{Task: mk(early, bob), OldUserID: &alice, NewUserID: bob})
+	r.apply(1, readmodel.TaskCreated{Task: mk(early, alice), DueAt: &t1})
+	got := r.task(early)
+	assert.Equal(t, []uuid.UUID{bob}, got.Assignees, "the holder of the reassignment stands; the creation fills nothing already set")
+	assert.Equal(t, bob, *got.Lead, "the lead moved with the assignment")
+	assert.True(t, got.Due.Equal(t1), "the empty due date is filled")
+
+	// A reassignment away from someone who is not the lead leaves the lead; one with no old holder adds the new one.
+	ordered := newID()
+	r.apply(1, readmodel.TaskCreated{Task: mk(ordered, alice, bob)})
+	r.apply(1, readmodel.TaskClaimed{Task: mk(ordered, alice, bob), ClaimedBy: bob})
+	r.apply(1, readmodel.TaskReassigned{Task: mk(ordered, alice, bob), OldUserID: &alice, NewUserID: carol})
+	r.apply(1, readmodel.TaskReassigned{Task: mk(ordered, alice, bob), NewUserID: alice})
+	got = r.task(ordered)
+	assert.ElementsMatch(t, []uuid.UUID{bob, carol, alice}, got.Assignees)
+	assert.Equal(t, bob, *got.Lead)
+}
+
+func TestEndedTaskNeverChangesAndAnEndBeforeCreationMakesAnEndedRow(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept, alice, bob := newID(), newID(), newID(), newID(), newID()
+	task := readmodel.Task{TaskID: newID(), TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{alice}}
+
+	r.apply(1, readmodel.TaskEnded{Task: task, Reason: readmodel.EndFailed, At: t1})
+	r.apply(1,
+		readmodel.TaskCreated{Task: task, DueAt: &t2},
+		readmodel.TaskClaimed{Task: task, ClaimedBy: alice},
+		readmodel.TaskReassigned{Task: task, OldUserID: &alice, NewUserID: bob},
+		readmodel.TaskEnded{Task: task, Reason: readmodel.EndCompleted, At: t2},
+	)
+
+	got := r.task(task.TaskID)
+	assert.True(t, got.Ended.Equal(t1))
+	assert.Equal(t, "failed", *got.Reason)
+	assert.Equal(t, []uuid.UUID{alice}, got.Assignees)
+	assert.Nil(t, got.Lead)
+	assert.Nil(t, got.Due)
+}
+
+func TestTaskMapsToItsDeliverableByTenderStageAndNodeKeyInEitherOrder(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	deliverable := func(id uuid.UUID, stg uuid.UUID, review string) readmodel.Deliverable {
+		return readmodel.Deliverable{
+			DeliverableID: id, TenderID: tender, StageID: stg, DeliverableKey: "k", OwningDepartmentID: dept, ContributingDepartmentIDs: []uuid.UUID{},
+			State: "in_preparation", PrepareNodeKey: sptr("prep"), ReviewNodeKey: &review, RecordVersion: 1, OccurredAt: t0, Seq: 1,
+		}
+	}
+	task := func(node string, stg uuid.UUID) readmodel.Task {
+		return readmodel.Task{TaskID: newID(), TenderID: tender, StageID: stg, NodeKey: node, DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{}}
+	}
+	d1, otherStage := newID(), newID()
+	first, second, wrongStage, wrongNode := task("prep", stage), task("rev", stage), task("prep", otherStage), task("other", stage)
+
+	// A task before its Deliverable is mapped when the Deliverable arrives; one after it is mapped at once.
+	r.apply(1, readmodel.TaskCreated{Task: first}, readmodel.TaskCreated{Task: wrongStage}, readmodel.TaskCreated{Task: wrongNode})
+	assert.Nil(t, r.task(first.TaskID).Deliver)
+	r.apply(1, deliverable(d1, stage, "rev"))
+	r.apply(1, readmodel.TaskCreated{Task: second})
+
+	assert.Equal(t, d1, *r.task(first.TaskID).Deliver)
+	assert.Equal(t, d1, *r.task(second.TaskID).Deliver)
+	assert.Nil(t, r.task(wrongStage.TaskID).Deliver)
+	assert.Nil(t, r.task(wrongNode.TaskID).Deliver)
+
+	// An abandonment that creates the Deliverable has no node keys, so it maps nothing.
+	abandoned := newID()
+	r.apply(1, readmodel.DeliverableAbandoned{DeliverableID: abandoned, TenderID: tender, StageID: otherStage, OwningDepartmentID: dept, OccurredAt: t1, Seq: 1})
+	assert.Nil(t, r.task(wrongStage.TaskID).Deliver)
+}
+
+func TestEveryGenerationHoldsItsOwnRows(t *testing.T) {
+	r := newStoreRig(t)
+	tender := newID()
+
+	r.apply(1, readmodel.TenderState{TenderID: tender, Seq: 1, State: "active", StateChangedAt: t0})
+	r.apply(2, readmodel.TenderState{TenderID: tender, Seq: 1, State: "won", StateChangedAt: t0})
+
+	var current, rebuilding string
+	r.queryArgs(`SELECT (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 1), (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 2)`,
+		nil, &current, &rebuilding)
+	assert.Equal(t, "active", current)
+	assert.Equal(t, "won", rebuilding)
+}
+
+func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
+	r := newStoreRig(t)
+
+	err := r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+		return r.store.Apply(ctx, r.tenant, 1, nil)
+	})
+
+	assert.ErrorContains(t, err, "unknown command")
+}
