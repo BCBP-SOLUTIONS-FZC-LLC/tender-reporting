@@ -24,6 +24,8 @@ const (
 	maxErrorBody = 64 << 10
 	// maxBody bounds a peer's answer: a page of 500 export items.
 	maxBody = 8 << 20
+	// headerDepartments is the gateway's departments header, forwarded as the reader sent it.
+	headerDepartments = "x-departments"
 )
 
 // ErrUnavailable is a call that got no answer: a refused connection, a reset or a timeout.
@@ -72,8 +74,11 @@ type Call struct {
 	Path   string
 	Query  url.Values
 	// Body is sent as JSON when set.
-	Body    any
-	Tenant  uuid.UUID
+	Body   any
+	Tenant uuid.UUID
+	// As is the reader whose own identity the call forwards instead of the system caller's (Reporting–Workflow Engine
+	// contract §4).
+	As      *identity.Identity
 	Timeout time.Duration
 	// Retries are the extra attempts after a missing answer or a 5xx; a refusal below 500 is never retried.
 	Retries int
@@ -142,9 +147,16 @@ func (c *Client) attempt(ctx context.Context, call Call, body []byte) error {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set(gincommon.HeaderUserID, identity.SystemUser)
-	req.Header.Set(gincommon.HeaderTenantRoles, identity.SystemUser)
-	req.Header.Set(gincommon.HeaderTenantID, call.Tenant.String())
+	if as := call.As; as != nil {
+		req.Header.Set(gincommon.HeaderUserID, as.UserID.String())
+		req.Header.Set(gincommon.HeaderTenantRoles, strings.Join(as.Roles, ","))
+		req.Header.Set(gincommon.HeaderTenantID, as.TenantID.String())
+		req.Header.Set(headerDepartments, identity.FormatDepartments(as.Departments))
+	} else {
+		req.Header.Set(gincommon.HeaderUserID, identity.SystemUser)
+		req.Header.Set(gincommon.HeaderTenantRoles, identity.SystemUser)
+		req.Header.Set(gincommon.HeaderTenantID, call.Tenant.String())
+	}
 	gincommon.InjectTraceContext(ctx, req.Header)
 
 	resp, err := c.http.Do(req)

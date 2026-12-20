@@ -58,8 +58,7 @@ func newEngine(cfg Config) *gin.Engine {
 // NewProbeRouter serves /healthz and /readyz behind the observability chain, for the worker, which has no API.
 func NewProbeRouter(cfg Config) *gin.Engine { return newEngine(cfg) }
 
-// NewRouter serves the probes, the three user routes and the three mesh routes. An operation that is not built answers
-// 501 behind its identity chain.
+// NewRouter serves the probes, the three user routes and the three mesh routes.
 func NewRouter(cfg Config) (*gin.Engine, error) {
 	r := newEngine(cfg)
 
@@ -83,11 +82,10 @@ func NewRouter(cfg Config) (*gin.Engine, error) {
 		chain := append([]gin.HandlerFunc{securityEvents(metrics), UserIdentity()}, protected...)
 		return append(chain, rt.Handlers...)
 	}
-	routes := Join(cfg.Routes, notBuiltRoutes())
-	if err := register(r.Group(InternalPrefix), ops, routes.Internal, internalChain); err != nil {
+	if err := register(r.Group(InternalPrefix), ops, cfg.Routes.Internal, internalChain); err != nil {
 		return nil, err
 	}
-	if err := register(r.Group(UserPrefix), ops, routes.User, userChain); err != nil {
+	if err := register(r.Group(UserPrefix), ops, cfg.Routes.User, userChain); err != nil {
 		return nil, err
 	}
 	return r, nil

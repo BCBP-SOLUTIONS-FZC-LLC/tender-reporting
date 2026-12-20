@@ -3,7 +3,6 @@ package http
 import (
 	"fmt"
 	"regexp"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -87,32 +86,17 @@ type Services struct {
 	Callers MeshCallers
 	Tenants TenantService
 	Reports ReportService
+	// Progress and Workload serve the views.
+	Progress ProgressService
+	Workload WorkloadService
 }
 
-// BuiltRoutes is the route table the server registers. A route group is added here when it is built, and its
-// operations leave NotBuilt in the same change.
+// BuiltRoutes is the route table the server registers.
 func BuiltRoutes(s Services) Routes {
-	return Join(tenantRoutes(s), analyticsRoutes(s))
+	return Join(tenantRoutes(s), analyticsRoutes(s), progressRoutes(s), workloadRoutes(s))
 }
 
-// NotBuilt lists the operations of api/openapi.yaml that no route serves yet; each answers 501 until built. The list
-// only shrinks: the parity test fails for an operation that is neither routed nor listed, and for one that is both.
-// Hurl and Schemathesis read it.
-var NotBuilt = []string{
-	"GET /api/v1/tenders/{tender_id}/progress",
-	"GET /api/v1/workload",
-}
-
-var specParam = regexp.MustCompile(`/\{([A-Za-z_]+)\}`)
-
-// notBuiltRoutes gives every NotBuilt operation a route that answers 501 behind the user identity chain, so a caller
-// meets the refusals of LLD §4.1 before the 501. Only user routes are left; the mesh routes are built.
-func notBuiltRoutes() Routes {
-	var out Routes
-	for _, op := range NotBuilt {
-		method, path, _ := strings.Cut(op, " ")
-		path = specParam.ReplaceAllString(path, "/:$1")
-		out.User = append(out.User, Route{Method: method, Path: strings.TrimPrefix(path, UserPrefix), Handlers: []gin.HandlerFunc{notImplemented}})
-	}
-	return out
-}
+// NotBuilt lists the operations of api/openapi.yaml that no route serves yet. It is empty: every operation is built. The
+// parity test fails for an operation that is neither routed nor listed, and for one that is both; Hurl and Schemathesis
+// read the list.
+var NotBuilt = []string{}

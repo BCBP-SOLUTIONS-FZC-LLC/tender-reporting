@@ -47,7 +47,7 @@ func TestServerAnswersProbesAndStopsOnTerm(t *testing.T) {
 	status, _, _ = get(t, base+"/api/v1/workload", map[string]string{
 		"x-user-id": "0198c0a2-0000-7000-8000-0000000000a1", "x-tenant-id": "0198c0a2-0000-7000-8000-0000000000a2", "x-tenant-roles": "",
 	})
-	assert.Equal(t, 501, status, "the operation is routed and not built yet")
+	assert.Equal(t, 503, status, "the route is built and the tenant has no read model yet")
 
 	status, _, body = get(t, metrics+"/metrics", nil)
 	assert.Equal(t, 200, status)

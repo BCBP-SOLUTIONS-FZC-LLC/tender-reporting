@@ -64,13 +64,3 @@ func TestAnErrorWithoutACodeIsLeftToThePlatform(t *testing.T) {
 
 	assert.Equal(t, http.StatusInternalServerError, w.Code)
 }
-
-func TestNotImplementedAnswers501(t *testing.T) {
-	r := gin.New()
-	r.GET("/x", notImplemented)
-
-	w := send(r, "GET", "/x", nil)
-
-	assert.Equal(t, http.StatusNotImplemented, w.Code)
-	assert.Contains(t, w.Body.String(), `"errorCode":"NOT_IMPLEMENTED"`)
-}

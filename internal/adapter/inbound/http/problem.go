@@ -40,10 +40,6 @@ func title(code string) string {
 // ProblemType is the RFC 9457 type of an error code (LLD §4.2).
 func ProblemType(c errcode.Code) problem.Type { return problemTypes[c.Name()] }
 
-// notImplementedType answers an operation of api/openapi.yaml that is not built yet. It is no code of LLD §4.8: it
-// leaves the list of NotBuilt as the stages build the routes.
-var notImplementedType = problem.MustType(problemDomain, "not-implemented", "Not implemented", http.StatusNotImplemented, "NOT_IMPLEMENTED")
-
 func toProblem(e *errcode.Error) *problem.Error {
 	p := problem.NewError(ProblemType(e.Code), e.Detail)
 	p.Err = e
@@ -86,9 +82,4 @@ func AbortWithError(c *gin.Context, err error) {
 		c.Header("Retry-After", strconv.Itoa(int(math.Ceil(e.RetryAfter.Seconds()))))
 	}
 	gincommon.AbortWithProblem(c, toProblem(e))
-}
-
-// notImplemented answers 501 for an operation that is routed but not built.
-func notImplemented(c *gin.Context) {
-	gincommon.AbortWithProblem(c, problem.NewError(notImplementedType, "this operation is not built yet"))
 }

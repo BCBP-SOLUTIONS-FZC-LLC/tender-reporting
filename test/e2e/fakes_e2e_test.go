@@ -25,10 +25,36 @@ type fakePeers struct {
 	// granted are the Tenders the ACL fake gives a view grant on; checked are those it was asked about.
 	granted map[uuid.UUID]bool
 	checked []uuid.UUID
+	// readerTasks are the tasks the engine fake lists for a reader's own task list, by user; engineDown makes that list
+	// answer 503; readerCalls counts its requests.
+	readerTasks map[uuid.UUID][]map[string]any
+	engineDown  bool
+	readerCalls int
 }
 
-// contractsDepartment is the id the Catalog fake gives the CONTRACTS code.
-var contractsDepartment = uuid.MustParse("0198c0a2-0000-7000-8000-0000000000c1")
+func (f *fakePeers) setReaderTasks(user uuid.UUID, tasks ...map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.readerTasks[user] = tasks
+}
+
+func (f *fakePeers) setEngineDown(down bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.engineDown = down
+}
+
+func (f *fakePeers) readerCallCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.readerCalls
+}
+
+// contractsDepartment and tenderBDDepartment are the ids the Catalog fake gives the CONTRACTS and TENDER_BD codes.
+var (
+	contractsDepartment = uuid.MustParse("0198c0a2-0000-7000-8000-0000000000c1")
+	tenderBDDepartment  = uuid.MustParse("0198c0a2-0000-7000-8000-0000000000c2")
+)
 
 func (f *fakePeers) grant(tender uuid.UUID) {
 	f.mu.Lock()
@@ -80,7 +106,7 @@ func asSystemCaller(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func startPeers() *fakePeers {
-	f := &fakePeers{scripts: map[uuid.UUID]rebuildScript{}, granted: map[uuid.UUID]bool{}}
+	f := &fakePeers{scripts: map[uuid.UUID]rebuildScript{}, granted: map[uuid.UUID]bool{}, readerTasks: map[uuid.UUID][]map[string]any{}}
 	mux := http.NewServeMux()
 	for _, peer := range []string{"tender", "engine", "acl", "catalog"} {
 		mux.HandleFunc("GET /"+peer+"/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -127,12 +153,33 @@ func startPeers() *fakePeers {
 		}
 		writeJSON(w, map[string]any{"items": items, "next_cursor": nil})
 	})
+	mux.HandleFunc("GET /engine/api/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.readerCalls++
+		reader, err := uuid.Parse(r.Header.Get("x-user-id"))
+		if err != nil || r.URL.Query().Get("assignee_user_id") != reader.String() {
+			http.Error(w, "not the reader's own list", http.StatusUnauthorized)
+			return
+		}
+		if f.engineDown {
+			http.Error(w, "engine down", http.StatusServiceUnavailable)
+			return
+		}
+		items := []any{}
+		for _, task := range f.readerTasks[reader] {
+			if task["status"] == r.URL.Query().Get("status") {
+				items = append(items, task)
+			}
+		}
+		writeJSON(w, map[string]any{"items": items, "next_cursor": nil})
+	})
 	mux.HandleFunc("GET /catalog/api/v1/internal/departments", func(w http.ResponseWriter, r *http.Request) {
 		if !asSystemCaller(w, r) {
 			return
 		}
 		writeJSON(w, map[string]any{"departments": []map[string]any{
-			{"id": contractsDepartment, "code": "CONTRACTS"}, {"id": uuid.New(), "code": "TENDER_BD"},
+			{"id": contractsDepartment, "code": "CONTRACTS"}, {"id": tenderBDDepartment, "code": "TENDER_BD"},
 		}})
 	})
 	mux.HandleFunc("POST /acl/internal/tenants/{tenant}/acl/batch-check", func(w http.ResponseWriter, r *http.Request) {

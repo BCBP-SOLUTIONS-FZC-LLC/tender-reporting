@@ -41,7 +41,7 @@ Dependencies point inward: an adapter depends on ports and the domain, a service
 
 ## Routes not built
 
-`NotBuilt` in `internal/adapter/inbound/http/routes.go` lists the operations of `api/openapi.yaml` that have no handler yet. The progress and workload routes are listed, and each answers 501 behind the identity chain. A test checks that every spec operation is either built or listed, and that no built route is also listed. The Hurl coverage count and the Schemathesis run take their operations from the same list.
+`NotBuilt` in `internal/adapter/inbound/http/routes.go` lists the operations of `api/openapi.yaml` that have no handler yet. The list is empty, every operation being built. A route listed there answers 501 behind the identity chain. A test checks that every spec operation is either built or listed, and that no built route is also listed. The Hurl coverage count and the Schemathesis run take their operations from the same list.
 
 ## Shared packages
 

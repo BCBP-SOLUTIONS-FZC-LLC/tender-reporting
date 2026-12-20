@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/domain/identity"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
 )
 
@@ -144,6 +145,45 @@ type recorder struct {
 func (r *recorder) DependencyRequest(dependency, operation, outcome string, d time.Duration) {
 	r.calls = append(r.calls, dependency+"/"+operation+"/"+outcome)
 	r.took = append(r.took, d)
+}
+
+func TestACallAsAReaderForwardsTheReadersOwnIdentityInPlaceOfTheSystemCallers(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	reader, dept := uuid.New(), uuid.New()
+	as := identity.Identity{
+		TenantID: tenant, UserID: reader, Roles: []string{"tender_admin", "tender_user"},
+		Departments: map[uuid.UUID]identity.Level{dept: identity.LevelApprover},
+	}
+
+	err := New("workflow-engine", srv.URL, nil).Get(t.Context(), Call{Path: "/x", Tenant: tenant, As: &as, Timeout: 10 * time.Second})
+
+	require.NoError(t, err)
+	assert.Equal(t, reader.String(), got.Get("x-user-id"))
+	assert.Equal(t, tenant.String(), got.Get("x-tenant-id"))
+	assert.Equal(t, "tender_admin,tender_user", got.Get("x-tenant-roles"))
+	assert.Equal(t, dept.String()+":approver", got.Get("x-departments"))
+}
+
+func TestACallAsAReaderWithNoRolesOrDepartmentsSendsThemEmpty(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	as := identity.Identity{TenantID: tenant, UserID: uuid.New()}
+
+	err := New("workflow-engine", srv.URL, nil).Get(t.Context(), Call{Path: "/x", Tenant: tenant, As: &as, Timeout: 10 * time.Second})
+
+	require.NoError(t, err)
+	assert.Contains(t, got, "X-Tenant-Roles", "an empty x-tenant-roles is a caller with no roles, which the engine expects present")
+	assert.Empty(t, got.Get("x-tenant-roles"))
+	assert.Empty(t, got.Get("x-departments"))
 }
 
 func TestDoPostsTheBodyAsJSON(t *testing.T) {

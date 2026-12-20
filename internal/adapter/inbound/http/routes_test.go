@@ -46,7 +46,7 @@ func TestRegisterRefusesARouteOutsideTheSpec(t *testing.T) {
 	assert.ErrorContains(t, err, "GET /api/v1/nowhere")
 }
 
-func TestEveryOperationIsRoutedOrNotBuiltYet(t *testing.T) {
+func TestEveryOperationIsRouted(t *testing.T) {
 	ops, err := apispec.Operations()
 	require.NoError(t, err)
 
@@ -73,14 +73,8 @@ func TestEveryOperationIsRoutedOrNotBuiltYet(t *testing.T) {
 	for op := range pending {
 		assert.Contains(t, ops, op, "a not-built entry outside api/openapi.yaml")
 	}
-	assert.Len(t, NotBuilt, 2, "the progress and workload routes wait for stage 5")
-}
-
-func TestOnlyTheProgressAndWorkloadRoutesAreLeftAsNotBuilt(t *testing.T) {
-	routes := notBuiltRoutes()
-
-	assert.Len(t, routes.User, 2)
-	assert.Empty(t, routes.Internal)
+	assert.Empty(t, NotBuilt, "every operation of the spec is built")
+	assert.Len(t, built.User, 3)
 }
 
 func TestEachMeshRouteAdmitsItsOwnCaller(t *testing.T) {

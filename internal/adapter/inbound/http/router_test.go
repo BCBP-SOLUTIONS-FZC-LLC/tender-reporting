@@ -63,18 +63,19 @@ func TestTheProbeRouterServesOnlyTheProbes(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/api/v1/workload", nil).Code)
 }
 
-func TestEveryUserOperationNeedsAnIdentityThenAnswers501UntilBuilt(t *testing.T) {
-	r := newTestRouter(t, okPing(), nil)
-	tenant := uuid.New()
-	paths := []string{"/api/v1/tenders/" + uuid.NewString() + "/progress", "/api/v1/workload"}
+func TestEveryUserOperationNeedsAnIdentity(t *testing.T) {
+	r, err := NewRouter(Config{
+		Gin: testGin, AppEnv: "dev", RequestDeadline: 30 * time.Second, DB: okPing(), Callers: testCallers,
+		Routes: BuiltRoutes(Services{Callers: testCallers, Reports: &fakeReports{}, Progress: &fakeProgress{}, Workload: &fakeWorkload{}}),
+	})
+	require.NoError(t, err)
+	paths := []string{"/api/v1/analytics/pipeline", "/api/v1/tenders/" + uuid.NewString() + "/progress", "/api/v1/workload"}
 
 	for _, p := range paths {
 		w := send(r, "GET", p, nil)
+
 		assert.Equal(t, http.StatusUnauthorized, w.Code, p)
 		assert.Contains(t, w.Body.String(), `"errorCode":"IDENTITY_MISSING"`, p)
-
-		w = send(r, "GET", p, gatewayHeaders(tenant))
-		assert.Equal(t, http.StatusNotImplemented, w.Code, p)
 	}
 }
 
@@ -111,7 +112,7 @@ func TestEveryMeshOperationAdmitsOnlyItsCallerAndRefusesAnotherTenantsPath(t *te
 }
 
 func TestUnknownRouteAndMethodAreProblems(t *testing.T) {
-	r := newTestRouter(t, okPing(), nil)
+	r := workloadRouter(t, &fakeWorkload{})
 
 	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/nowhere", nil).Code)
 	assert.Equal(t, http.StatusMethodNotAllowed, send(r, "DELETE", "/api/v1/workload", gatewayHeaders(uuid.New())).Code)

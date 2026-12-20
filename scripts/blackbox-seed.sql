@@ -37,6 +37,34 @@ VALUES (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000c0f1', :'restricted', 'wo
         true, 1, 9)
 ON CONFLICT DO NOTHING;
 
+-- One overdue Deliverable of Tender ...b001 owned by the Contracts department, with a Section and an open task held by a
+-- user (test/hurl/progress.hurl, test/hurl/workload.hurl). The engine stub lists the same task id for a reader's own list.
+-- The restricted Tender has one too, which a reader without a grant never sees.
+INSERT INTO rm_deliverable (tenant_id, generation, deliverable_id, tender_id, stage_id, deliverable_key, owning_department_id, state, due_at,
+                            prepare_node_key, record_version, occurred_at, seq)
+VALUES (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000e001', '0198c0a2-0000-7000-8000-00000000b001',
+        '0198c0a2-0000-7000-8000-00000000f001', 'scope', '0198c0a2-0000-7000-8000-0000000000c1', 'in_progress', '2001-01-01T09:00:00Z',
+        'prepare', 1, '2026-12-01T10:00:00Z', 1),
+       (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000e002', :'restricted',
+        '0198c0a2-0000-7000-8000-00000000f001', 'scope', '0198c0a2-0000-7000-8000-0000000000c1', 'in_progress', '2001-01-01T09:00:00Z',
+        'prepare', 1, '2026-12-01T10:00:00Z', 2)
+ON CONFLICT DO NOTHING;
+INSERT INTO rm_section (tenant_id, generation, section_id, tender_id, deliverable_id, section_state, occurred_at, seq)
+VALUES (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000e101', '0198c0a2-0000-7000-8000-00000000b001',
+        '0198c0a2-0000-7000-8000-00000000e001', 'drafted', '2026-12-01T10:00:00Z', 1)
+ON CONFLICT DO NOTHING;
+INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id, due_at,
+                     deliverable_id)
+VALUES (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000a101', '0198c0a2-0000-7000-8000-00000000b001',
+        '0198c0a2-0000-7000-8000-00000000f001', 'prepare', '0198c0a2-0000-7000-8000-0000000000c1',
+        ARRAY['0198c0a2-0000-7000-8000-00000000a201']::uuid[], '0198c0a2-0000-7000-8000-00000000a201', '2100-01-01T09:00:00Z',
+        '0198c0a2-0000-7000-8000-00000000e001'),
+       (:'tenant', 1, '0198c0a2-0000-7000-8000-00000000a102', :'restricted',
+        '0198c0a2-0000-7000-8000-00000000f001', 'prepare', '0198c0a2-0000-7000-8000-0000000000c1',
+        ARRAY['0198c0a2-0000-7000-8000-00000000a201']::uuid[], '0198c0a2-0000-7000-8000-00000000a201', '2100-01-01T09:00:00Z',
+        '0198c0a2-0000-7000-8000-00000000e002')
+ON CONFLICT DO NOTHING;
+
 INSERT INTO rm_exchange_rates (tenant_id, generation, base_currency, rates, settings_version)
 VALUES (:'tenant', 1, 'USD', '[{"currency":"EUR","rate":"1.10","as_of":"2026-12-01"}]', 1)
 ON CONFLICT DO NOTHING;
