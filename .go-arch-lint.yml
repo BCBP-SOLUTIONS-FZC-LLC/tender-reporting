@@ -40,6 +40,10 @@ components:
     in: internal/adapter/outbound/peer
   metrics:
     in: internal/adapter/outbound/metrics
+  tender_export:
+    in: internal/adapter/outbound/tender
+  engine_tasks:
+    in: internal/adapter/outbound/engine
   pg:
     in: internal/adapter/outbound/postgres
   pg_repo:
@@ -88,6 +92,16 @@ deps:
   metrics:
     anyVendorDeps: true
     mayDependOn:
+      - port
+  tender_export:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  engine_tasks:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
       - port
   pg:
     anyVendorDeps: true
