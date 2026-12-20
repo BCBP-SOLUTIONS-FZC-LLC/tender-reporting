@@ -169,6 +169,24 @@ func (q *Queries) MarkTenantDeleted(ctx context.Context, tenantID uuid.UUID) err
 	return err
 }
 
+const reportingGauges = `-- name: ReportingGauges :one
+SELECT g.seeding_tenants::bigint AS seeding_tenants, g.oldest_seeding_age_seconds::float8 AS oldest_seeding_age_seconds
+FROM reporting_gauges() AS g(seeding_tenants, oldest_seeding_age_seconds)
+`
+
+type ReportingGaugesRow struct {
+	SeedingTenants          int64   `db:"seeding_tenants"`
+	OldestSeedingAgeSeconds float64 `db:"oldest_seeding_age_seconds"`
+}
+
+// The count of seeding tenants and the age of the oldest, across every tenant (LLD §7.1 item 2).
+func (q *Queries) ReportingGauges(ctx context.Context) (ReportingGaugesRow, error) {
+	row := q.db.QueryRow(ctx, reportingGauges)
+	var i ReportingGaugesRow
+	err := row.Scan(&i.SeedingTenants, &i.OldestSeedingAgeSeconds)
+	return i, err
+}
+
 const requestRebuild = `-- name: RequestRebuild :one
 INSERT INTO tenant_state (tenant_id, rebuild_requested_at, restore_cutoff)
 VALUES ($1, now(), $2::timestamptz)

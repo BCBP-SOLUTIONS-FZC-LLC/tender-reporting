@@ -66,6 +66,16 @@ func (s *Store) Claim(ctx context.Context, leaseSeconds, max int) ([]uuid.UUID, 
 	return out, err
 }
 
+func (s *Store) SeedingAge(ctx context.Context) (time.Duration, error) {
+	var age time.Duration
+	err := s.run(ctx, func(q *sqlcgen.Queries) error {
+		row, err := q.ReportingGauges(ctx)
+		age = time.Duration(row.OldestSeedingAgeSeconds * float64(time.Second))
+		return err //nolint:wrapcheck // the caller names the operation
+	})
+	return age, err
+}
+
 func (s *Store) ExtendLease(ctx context.Context, tenantID uuid.UUID, gen int32, leaseSeconds int) (bool, error) {
 	var rows int64
 	err := s.run(ctx, func(q *sqlcgen.Queries) error {

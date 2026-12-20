@@ -9,6 +9,11 @@ WHERE tenant_id = $1;
 -- Hands each due tenant to one runner under a fresh lease and a new rebuilding generation (LLD §2.3 item 4.1).
 SELECT c.tenant_id::uuid FROM claim_rebuild_requests(@lease_seconds::int, @max_tenants::int) AS c(tenant_id);
 
+-- name: ReportingGauges :one
+-- The count of seeding tenants and the age of the oldest, across every tenant (LLD §7.1 item 2).
+SELECT g.seeding_tenants::bigint AS seeding_tenants, g.oldest_seeding_age_seconds::float8 AS oldest_seeding_age_seconds
+FROM reporting_gauges() AS g(seeding_tenants, oldest_seeding_age_seconds);
+
 -- name: ExtendRebuildLease :execrows
 -- Extends the lease of the rebuild that holds the generation; no row means the lease is lost or the tenant deleted
 -- (LLD §2.3 items 4.2 and 7). An update of a non-key column takes no lock an event transaction waits for.

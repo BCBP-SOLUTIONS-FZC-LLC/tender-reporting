@@ -41,6 +41,9 @@ type TenantStates interface {
 	// Claim hands up to max due tenants to this runner under a fresh lease, each with a new rebuilding generation (LLD
 	// §2.3 item 4.1). It reads no tenant row of its own.
 	Claim(ctx context.Context, leaseSeconds, max int) ([]uuid.UUID, error)
+	// SeedingAge is the age of the oldest tenant whose first rebuild has not flipped, zero when none is seeding (LLD
+	// §7.1 item 2).
+	SeedingAge(ctx context.Context) (time.Duration, error)
 	// ExtendLease extends the lease of the rebuild holding the generation; false means it no longer holds it, or the
 	// tenant is deleted.
 	ExtendLease(ctx context.Context, tenantID uuid.UUID, generation int32, leaseSeconds int) (bool, error)

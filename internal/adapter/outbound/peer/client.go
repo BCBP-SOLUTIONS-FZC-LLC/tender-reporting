@@ -35,7 +35,9 @@ type StatusError struct {
 	Code   string
 }
 
-func (e *StatusError) Error() string { return fmt.Sprintf("%s answered %d %s", e.Peer, e.Status, e.Code) }
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s answered %d %s", e.Peer, e.Status, e.Code)
+}
 
 // Client is the HTTP client of one peer. It calls as the system caller of the mesh routes (LLD §4.1 item 3).
 type Client struct {

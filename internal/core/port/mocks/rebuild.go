@@ -150,6 +150,21 @@ func (mr *MockTenantStatesMockRecorder) RequestRebuild(ctx, tenantID, cutoff any
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RequestRebuild", reflect.TypeOf((*MockTenantStates)(nil).RequestRebuild), ctx, tenantID, cutoff)
 }
 
+// SeedingAge mocks base method.
+func (m *MockTenantStates) SeedingAge(ctx context.Context) (time.Duration, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SeedingAge", ctx)
+	ret0, _ := ret[0].(time.Duration)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SeedingAge indicates an expected call of SeedingAge.
+func (mr *MockTenantStatesMockRecorder) SeedingAge(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SeedingAge", reflect.TypeOf((*MockTenantStates)(nil).SeedingAge), ctx)
+}
+
 // MockTenderExport is a mock of TenderExport interface.
 type MockTenderExport struct {
 	ctrl     *gomock.Controller

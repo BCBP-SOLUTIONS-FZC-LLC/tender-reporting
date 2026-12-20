@@ -284,6 +284,17 @@ func TestTheExclusiveLockWaitsForAnEventTransactionInFlightAndNotForAnotherEvent
 	}
 }
 
+func TestSeedingAgeIsAtLeastTheAgeOfATenantThatNeverFlipped(t *testing.T) {
+	r := newStateRig(t)
+	_, err := admin(t).Exec(context.Background(), `INSERT INTO tenant_state (tenant_id, created_at) VALUES ($1, now() - interval '1 hour')`, r.tenant)
+	require.NoError(t, err)
+
+	age, err := r.workerSt.SeedingAge(context.Background())
+
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, age, time.Hour, "the oldest seeding tenant is at least this one")
+}
+
 func TestLockForUpdateOfAnUnknownTenantFindsNoRow(t *testing.T) {
 	r := newStateRig(t)
 
