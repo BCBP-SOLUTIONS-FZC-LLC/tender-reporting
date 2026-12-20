@@ -42,7 +42,7 @@ func (t *Tasks) OpenTasks(ctx context.Context, tenantID uuid.UUID, status, curso
 		query.Set("cursor", cursor)
 	}
 	var answer taskAnswer
-	err := t.peer.Get(ctx, peer.Call{Path: "/api/v1/internal/tasks", Query: query, Tenant: tenantID, Timeout: t.timeout, Response: &answer})
+	err := t.peer.Get(ctx, peer.Call{Path: "/api/v1/internal/tasks", Query: query, Tenant: tenantID, Timeout: t.timeout, Operation: "task_list", Response: &answer})
 	if err != nil {
 		return port.OpenTaskPage{}, fmt.Errorf("read %s tasks: %w", status, err)
 	}

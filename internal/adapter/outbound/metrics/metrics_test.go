@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -21,6 +22,26 @@ import (
 func TestMain(m *testing.M) {
 	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{ServiceName: "tender-reporting", Domain: "tender_management", Environment: "dev"})
 	os.Exit(m.Run())
+}
+
+func TestTheDependencyHistogramIsTheOnePlatformEventsRegistered(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	_, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), reg)
+	require.NoError(t, err)
+
+	m, err := New(reg)
+	require.NoError(t, err)
+	m.DependencyRequest("catalog", "departments", "success", time.Millisecond)
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	var series int
+	for _, f := range families {
+		if f.GetName() == "platform_dependency_request_seconds" {
+			series += len(f.GetMetric())
+		}
+	}
+	assert.Equal(t, 1, series)
 }
 
 func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
@@ -37,6 +58,7 @@ func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
 	m.RebuildFailed()
 	m.OldestSeedingAge(2 * time.Minute)
 	m.OldestSeedingAge(time.Minute)
+	m.DependencyRequest("tender-acl", "batch_check", "error", 40*time.Millisecond)
 	at := time.Unix(1_800_000_000, 0)
 	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobSuccess, Items: map[string]int{"deleted": 2}, At: at, Interval: time.Hour, StaleAfter: 3 * time.Hour})
 
@@ -45,6 +67,7 @@ func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
 	assert.InDelta(t, 1, testutil.ToFloat64(m.eventsDropped.WithLabelValues("cutoff")), 0)
 	assert.Equal(t, 1, testutil.CollectAndCount(m.eventLag))
 	assert.Equal(t, 1, testutil.CollectAndCount(m.rebuildDuration))
+	assert.Equal(t, 1, testutil.CollectAndCount(m.dependency), "the platform's shared histogram, by dependency, operation and outcome")
 	assert.InDelta(t, 1, testutil.ToFloat64(m.rebuildFailures), 0)
 	assert.InDelta(t, 60, testutil.ToFloat64(m.oldestSeeding), 0, "a sample sets the gauge, not adds to it")
 	assert.InDelta(t, 2, testutil.ToFloat64(m.jobItems.WithLabelValues("deleted")), 0)
@@ -55,7 +78,7 @@ func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
 	families, err := reg.Gather()
 	require.NoError(t, err)
 	for _, f := range families {
-		assert.Regexp(t, `^tender_management_tender_reporting_[a-z_]+$`, f.GetName())
+		assert.Regexp(t, `^(tender_management_tender_reporting_[a-z_]+|platform_dependency_request_seconds)$`, f.GetName())
 	}
 }
 

@@ -53,6 +53,18 @@ func (mr *MockMetricsMockRecorder) CatalogCodeMissing(code any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CatalogCodeMissing", reflect.TypeOf((*MockMetrics)(nil).CatalogCodeMissing), code)
 }
 
+// DependencyRequest mocks base method.
+func (m *MockMetrics) DependencyRequest(dependency, operation, outcome string, d time.Duration) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "DependencyRequest", dependency, operation, outcome, d)
+}
+
+// DependencyRequest indicates an expected call of DependencyRequest.
+func (mr *MockMetricsMockRecorder) DependencyRequest(dependency, operation, outcome, d any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DependencyRequest", reflect.TypeOf((*MockMetrics)(nil).DependencyRequest), dependency, operation, outcome, d)
+}
+
 // EventApplyLag mocks base method.
 func (m *MockMetrics) EventApplyLag(stream string, lag time.Duration) {
 	m.ctrl.T.Helper()

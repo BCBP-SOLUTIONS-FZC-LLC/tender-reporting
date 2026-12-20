@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/peer"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
 )
 
 var tenant = uuid.MustParse("0198c0a2-0000-7000-8000-0000000000f1")
@@ -45,6 +46,30 @@ func TestExportPageReadsOnePageOfAKindWithTheLimitAndTheCursor(t *testing.T) {
 	require.Len(t, page.Items, 2)
 	assert.JSONEq(t, `{"record_id":"b"}`, string(page.Items[1]))
 	assert.Equal(t, "c2", page.NextCursor)
+}
+
+// recorder keeps the dependency metric's calls.
+type recorder struct {
+	port.NopMetrics
+	calls []string
+}
+
+func (r *recorder) DependencyRequest(dependency, operation, outcome string, _ time.Duration) {
+	r.calls = append(r.calls, dependency+"/"+operation+"/"+outcome)
+}
+
+func TestExportPageRecordsItsCallOnTheDependencyMetric(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"kind":"tender","as_of":"2026-12-01T10:00:00Z","items":[],"next_cursor":null}`))
+	}))
+	defer srv.Close()
+	rec := &recorder{}
+	e := NewExport(peer.New("tender-service", srv.URL, nil).WithMetrics(rec), 10*time.Second)
+
+	_, err := e.ExportPage(t.Context(), tenant, "tender", "")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tender-service/reporting_export/success"}, rec.calls)
 }
 
 func TestExportPageOfTheFirstAndLastPageSendsNoCursorAndEndsWithNone(t *testing.T) {

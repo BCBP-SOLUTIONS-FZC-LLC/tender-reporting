@@ -23,6 +23,7 @@ func TestNopMetricsRecordsNothingAndDoesNotPanic(t *testing.T) {
 		m.RebuildDuration(time.Second)
 		m.RebuildFailed()
 		m.OldestSeedingAge(time.Minute)
+		m.DependencyRequest("tender-acl", "batch_check", "success", time.Second)
 		m.JobRun("inbox-prune", JobRun{Outcome: JobSuccess})
 	})
 }

@@ -20,6 +20,9 @@ type Metrics interface {
 	OldestSeedingAge(d time.Duration)
 	// JobRun records one CronJob run under name.
 	JobRun(name string, r JobRun)
+	// DependencyRequest records the wall time of one call to a peer, by dependency name, operation and outcome
+	// (success or error), as platform_dependency_request_seconds (LLD §7.4 item 2).
+	DependencyRequest(dependency, operation, outcome string, d time.Duration)
 }
 
 type JobRun struct {
@@ -50,3 +53,5 @@ func (NopMetrics) RebuildDuration(time.Duration)       {}
 func (NopMetrics) RebuildFailed()                      {}
 func (NopMetrics) OldestSeedingAge(time.Duration)      {}
 func (NopMetrics) JobRun(string, JobRun)               {}
+
+func (NopMetrics) DependencyRequest(string, string, string, time.Duration) {}

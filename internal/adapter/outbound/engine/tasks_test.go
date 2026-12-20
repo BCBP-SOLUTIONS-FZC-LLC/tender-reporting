@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/peer"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
 )
 
 var (
@@ -32,6 +33,30 @@ func serve(t *testing.T, status int, body string, seen *http.Request) *Tasks {
 	}))
 	t.Cleanup(srv.Close)
 	return NewTasks(peer.New("workflow-engine", srv.URL, nil), 10*time.Second)
+}
+
+// recorder keeps the dependency metric's calls.
+type recorder struct {
+	port.NopMetrics
+	calls []string
+}
+
+func (r *recorder) DependencyRequest(dependency, operation, outcome string, _ time.Duration) {
+	r.calls = append(r.calls, dependency+"/"+operation+"/"+outcome)
+}
+
+func TestOpenTasksRecordsItsCallOnTheDependencyMetric(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[],"next_cursor":null}`))
+	}))
+	defer srv.Close()
+	rec := &recorder{}
+	tasks := NewTasks(peer.New("workflow-engine", srv.URL, nil).WithMetrics(rec), 10*time.Second)
+
+	_, err := tasks.OpenTasks(t.Context(), tenant, "READY", "")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"workflow-engine/task_list/success"}, rec.calls)
 }
 
 func TestOpenTasksReadsOnePageOfOneStatusAsTheSystemCaller(t *testing.T) {

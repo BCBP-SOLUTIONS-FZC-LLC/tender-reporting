@@ -50,7 +50,7 @@ func (e *Export) ExportPage(ctx context.Context, tenantID uuid.UUID, kind, curso
 	var answer exportAnswer
 	err := e.peer.Get(ctx, peer.Call{
 		Path: fmt.Sprintf("/api/v1/internal/tenants/%s/reporting-export", tenantID), Query: query, Tenant: tenantID,
-		Timeout: e.timeout, Response: &answer,
+		Timeout: e.timeout, Operation: "reporting_export", Response: &answer,
 	})
 	if err != nil {
 		return port.ExportPage{}, fmt.Errorf("read %s export page: %w", kind, err)
