@@ -86,19 +86,19 @@ type MeshCallers struct {
 type Services struct {
 	Callers MeshCallers
 	Tenants TenantService
+	Reports ReportService
 }
 
 // BuiltRoutes is the route table the server registers. A route group is added here when it is built, and its
 // operations leave NotBuilt in the same change.
 func BuiltRoutes(s Services) Routes {
-	return tenantRoutes(s)
+	return Join(tenantRoutes(s), analyticsRoutes(s))
 }
 
 // NotBuilt lists the operations of api/openapi.yaml that no route serves yet; each answers 501 until built. The list
 // only shrinks: the parity test fails for an operation that is neither routed nor listed, and for one that is both.
 // Hurl and Schemathesis read it.
 var NotBuilt = []string{
-	"GET /api/v1/analytics/{report}",
 	"GET /api/v1/tenders/{tender_id}/progress",
 	"GET /api/v1/workload",
 }

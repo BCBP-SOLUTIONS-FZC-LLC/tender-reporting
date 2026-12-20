@@ -73,13 +73,13 @@ func TestEveryOperationIsRoutedOrNotBuiltYet(t *testing.T) {
 	for op := range pending {
 		assert.Contains(t, ops, op, "a not-built entry outside api/openapi.yaml")
 	}
-	assert.Len(t, NotBuilt, 3, "the three report routes wait for stage 4")
+	assert.Len(t, NotBuilt, 2, "the progress and workload routes wait for stage 5")
 }
 
-func TestOnlyTheReportRoutesAreLeftAsNotBuilt(t *testing.T) {
+func TestOnlyTheProgressAndWorkloadRoutesAreLeftAsNotBuilt(t *testing.T) {
 	routes := notBuiltRoutes()
 
-	assert.Len(t, routes.User, 3)
+	assert.Len(t, routes.User, 2)
 	assert.Empty(t, routes.Internal)
 }
 

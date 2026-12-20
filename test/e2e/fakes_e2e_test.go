@@ -22,6 +22,24 @@ type fakePeers struct {
 
 	mu      sync.Mutex
 	scripts map[uuid.UUID]rebuildScript
+	// granted are the Tenders the ACL fake gives a view grant on; checked are those it was asked about.
+	granted map[uuid.UUID]bool
+	checked []uuid.UUID
+}
+
+// contractsDepartment is the id the Catalog fake gives the CONTRACTS code.
+var contractsDepartment = uuid.MustParse("0198c0a2-0000-7000-8000-0000000000c1")
+
+func (f *fakePeers) grant(tender uuid.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.granted[tender] = true
+}
+
+func (f *fakePeers) checkedTenders() []uuid.UUID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]uuid.UUID(nil), f.checked...)
 }
 
 // rebuildScript is what the peers hold of one tenant: a Tender, and a ready task of its Stage.
@@ -62,7 +80,7 @@ func asSystemCaller(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func startPeers() *fakePeers {
-	f := &fakePeers{scripts: map[uuid.UUID]rebuildScript{}}
+	f := &fakePeers{scripts: map[uuid.UUID]rebuildScript{}, granted: map[uuid.UUID]bool{}}
 	mux := http.NewServeMux()
 	for _, peer := range []string{"tender", "engine", "acl", "catalog"} {
 		mux.HandleFunc("GET /"+peer+"/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -108,6 +126,40 @@ func startPeers() *fakePeers {
 			})
 		}
 		writeJSON(w, map[string]any{"items": items, "next_cursor": nil})
+	})
+	mux.HandleFunc("GET /catalog/api/v1/internal/departments", func(w http.ResponseWriter, r *http.Request) {
+		if !asSystemCaller(w, r) {
+			return
+		}
+		writeJSON(w, map[string]any{"departments": []map[string]any{
+			{"id": contractsDepartment, "code": "CONTRACTS"}, {"id": uuid.New(), "code": "TENDER_BD"},
+		}})
+	})
+	mux.HandleFunc("POST /acl/internal/tenants/{tenant}/acl/batch-check", func(w http.ResponseWriter, r *http.Request) {
+		if !asSystemCaller(w, r) {
+			return
+		}
+		var in struct {
+			Items []struct {
+				TenderID uuid.UUID `json:"tender_id"`
+			} `json:"items"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		results := make([]map[string]any, len(in.Items))
+		for i, item := range in.Items {
+			f.checked = append(f.checked, item.TenderID)
+			level := "none"
+			if f.granted[item.TenderID] {
+				level = "view"
+			}
+			results[i] = map[string]any{"has_access": level != "none", "access_level": level}
+		}
+		writeJSON(w, map[string]any{"results": results})
 	})
 	f.Server = httptest.NewServer(mux)
 	f.url = f.URL

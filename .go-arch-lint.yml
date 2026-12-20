@@ -44,6 +44,10 @@ components:
     in: internal/adapter/outbound/tender
   engine_tasks:
     in: internal/adapter/outbound/engine
+  tender_acl:
+    in: internal/adapter/outbound/tenderacl
+  catalog:
+    in: internal/adapter/outbound/catalog
   pg:
     in: internal/adapter/outbound/postgres
   pg_repo:
@@ -99,6 +103,16 @@ deps:
       - peer
       - port
   engine_tasks:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  tender_acl:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  catalog:
     anyVendorDeps: true
     mayDependOn:
       - peer

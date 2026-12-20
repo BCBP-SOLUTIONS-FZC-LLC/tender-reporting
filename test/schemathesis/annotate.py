@@ -21,7 +21,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "test/schemathesis/baseline.json"
 
-REASONS = {}
+REASONS = {
+    ("GET /api/v1/analytics/{report}", "positive_data_acceptance", "400"): (
+        "The one operation of the spec lists from, to, by and base_total as optional for every report. LLD §4.4 gives each "
+        "report its own parameters: a parameter a report does not take (from and to on the pipeline, by on outcome-reasons "
+        "and competitors, base_total on hit-rate, outcome-reasons and competitors) answers 400, and from and to are "
+        "required on every report but the pipeline. The code follows the LLD."
+    ),
+}
 
 
 def main():

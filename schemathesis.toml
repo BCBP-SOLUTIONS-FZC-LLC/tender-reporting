@@ -62,6 +62,12 @@ include-name = ["DELETE /api/v1/internal/tenants/{tenant_id}/read-model"]
 headers = { "x-tenant-id" = "${ST_DEPARTURE_TENANT}", "x-user-id" = "iam-system", "x-tenant-roles" = "iam-system", "x-forwarded-client-cert" = "${ST_XFCC_TENDER_DEPARTURE}" }
 parameters = { "tenant_id" = "${ST_DEPARTURE_TENANT}" }
 
+# The reports read the tenant whose read model scripts/blackbox-seed.sql filled; a tenant with none answers 503
+# READ_MODEL_SEEDING, which the Hurl suite checks.
+[[operations]]
+include-name = ["GET /api/v1/analytics/{report}"]
+headers = { "x-tenant-id" = "${ST_SEEDED_TENANT}", "x-user-id" = "${ST_USER}", "x-tenant-roles" = "tender_admin,tenant_admin", "x-departments" = "${ST_DEPARTMENTS}" }
+
 # Expected statuses per operation. The default list of positive_data_acceptance is 2xx, 3xx, 401, 403, 404, 409, 429
 # and 5xx. A rule of the domain that no schema states answers 422 or 400; list the operation here with the status in
 # an [[operations]] block, for example:

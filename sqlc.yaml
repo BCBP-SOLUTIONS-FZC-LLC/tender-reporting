@@ -59,3 +59,22 @@ sql:
           - db_type: int4
             nullable: true
             go_type: {type: int32, pointer: true}
+  - name: report
+    engine: postgresql
+    schema: db/migrations
+    queries: db/queries/report
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/adapter/outbound/postgres/report/sqlcgen
+        sql_package: pgx/v5
+        emit_db_tags: true
+        emit_empty_slices: true
+        # A group key column a grouping does not use, and a missing currency, are nil.
+        overrides:
+          - db_type: uuid
+            nullable: true
+            go_type: {import: github.com/google/uuid, type: UUID, pointer: true}
+          - db_type: text
+            nullable: true
+            go_type: {type: string, pointer: true}

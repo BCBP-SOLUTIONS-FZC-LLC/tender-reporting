@@ -1,0 +1,19 @@
+{
+  "mappings": [
+    {
+      "name": "catalog: the system departments a report reader is checked against (LLD §4.4)",
+      "request": { "method": "GET", "urlPath": "/catalog/api/v1/internal/departments" },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "departments": [
+            { "id": "0198c0a2-0000-7000-8000-0000000000c1", "code": "CONTRACTS" },
+            { "id": "0198c0a2-0000-7000-8000-0000000000c2", "code": "TENDER_BD" },
+            { "id": "0198c0a2-0000-7000-8000-0000000000c3", "code": "FINANCE" }
+          ]
+        }
+      }
+    }
+  ]
+}

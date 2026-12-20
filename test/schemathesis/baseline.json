@@ -1,5 +1,16 @@
 {
   "format_version": 1,
   "schemathesis_version": "4.33.2",
-  "entries": []
+  "entries": [
+    {
+      "id": "38dfa4",
+      "operation": "GET /api/v1/analytics/{report}",
+      "check": "positive_data_acceptance",
+      "failure": "RejectedPositiveData",
+      "signature": "400",
+      "first_seen": "2026-12-20",
+      "last_seen": "2026-12-20",
+      "reason": "The one operation of the spec lists from, to, by and base_total as optional for every report. LLD §4.4 gives each report its own parameters: a parameter a report does not take (from and to on the pipeline, by on outcome-reasons and competitors, base_total on hit-rate, outcome-reasons and competitors) answers 400, and from and to are required on every report but the pipeline. The code follows the LLD."
+    }
+  ]
 }

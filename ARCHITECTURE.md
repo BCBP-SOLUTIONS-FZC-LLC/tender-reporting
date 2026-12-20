@@ -42,9 +42,12 @@ Dependencies point inward: an adapter depends on ports and the domain, a service
 | :--- | :--- |
 | `internal/config` | Every variable per workload; secrets are read from mounted files |
 | `internal/core/domain/errcode` | The error catalogue of LLD §4.8 |
-| `internal/adapter/inbound/http` | The router, the identity middleware, problem responses (RFC 9457), probes and route registration. `NotBuilt` lists the operations of the spec not built yet; the three report routes are listed |
-| `internal/adapter/outbound/postgres` | The pools with the start-up check of each pool's role, the transaction runner and the migration runner |
-| `internal/adapter/outbound/peer` | The `/healthz` probe of each peer |
+| `internal/adapter/inbound/http` | The router, the identity middleware, problem responses (RFC 9457), probes and route registration. `NotBuilt` lists the operations of the spec not built yet; the progress and workload routes are listed |
+| `internal/core/domain/report` | The six reports built from aggregates: the request and its validation, suppression below three Tenders, money per currency, the base total and each report's groups |
+| `internal/core/service/report` | The reader's standing, the tenant gate, the restricted-Tender grants and the dispatch to the report builders |
+| `internal/adapter/outbound/postgres` | The pools with the start-up check of each pool's role, the transaction runner and the migration runner. `postgres/report` holds the report aggregates |
+| `internal/adapter/outbound/peer` | The `/healthz` probe of each peer and the JSON client of the system-caller reads, which records `platform_dependency_request_seconds` |
+| `internal/adapter/outbound/tenderacl`, `catalog` | The Tender ACL Service's batch grant check, and the Catalog's department read with its in-process cache |
 | `internal/adapter/outbound/metrics` | The service collectors and the Pushgateway push |
 | `cmd/internal/boot`, `cmd/internal/lifecycle` | Start-up, telemetry and the drain-then-stop shutdown |
 

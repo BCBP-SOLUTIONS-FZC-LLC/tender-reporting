@@ -31,7 +31,9 @@ ST_DEPARTMENTS="$DEPARTMENT:member"
 ST_DEPARTURE_TENANT=$(uuid)
 ST_XFCC_OPERATOR="By=spiffe://cluster.local/ns/tender-app/sa/tender-reporting;URI=spiffe://cluster.local/ns/tender-app/sa/operator"
 ST_XFCC_TENDER_DEPARTURE="By=spiffe://cluster.local/ns/tender-app/sa/tender-reporting;URI=spiffe://cluster.local/ns/tender-app/sa/tender-departure"
-export ST_TENANT ST_USER ST_DEPARTMENTS ST_DEPARTURE_TENANT ST_XFCC_OPERATOR ST_XFCC_TENDER_DEPARTURE
+# The tenant scripts/blackbox-seed.sql fills for the report routes.
+ST_SEEDED_TENANT=0198c0a2-0000-7000-8000-00000000a001
+export ST_TENANT ST_USER ST_DEPARTMENTS ST_DEPARTURE_TENANT ST_XFCC_OPERATOR ST_XFCC_TENDER_DEPARTURE ST_SEEDED_TENANT
 
 # Operations of the spec, "GET /api/v1/workload", in the order of the file.
 spec_ops() {

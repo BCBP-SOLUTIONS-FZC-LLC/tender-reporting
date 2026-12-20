@@ -60,6 +60,12 @@ CALLER_METRICS_SCRAPER=cluster.local/ns/monitoring/sa/prometheus
 EOF
 }
 
+# seed fills the read model of one tenant for the report routes (scripts/blackbox-seed.sql), as the migration role.
+seed() {
+  psql -v ON_ERROR_STOP=1 -q -f scripts/blackbox-seed.sql "$(cat "$DIR/secrets/migration_database_url")" >"$DIR/seed.log" 2>&1 ||
+    { echo "seeding failed; see $DIR/seed.log" >&2; exit 1; }
+}
+
 stop_server() {
   local pidfile="$DIR/server.pid" pid
   [ -f "$pidfile" ] || return 0
@@ -74,7 +80,7 @@ stop_server() {
 
 up() {
   mkdir -p "$DIR"
-  if ready; then echo "blackbox stack already up at $(url)"; return 0; fi
+  if ready; then seed; echo "blackbox stack already up at $(url)"; return 0; fi
   [ -x bin/server ] && [ -x bin/migrate ] || { echo "bin/server or bin/migrate is missing: run make build" >&2; exit 1; }
   local services=(postgres pgbouncer floci pushgateway wiremock)
   # Floci has exited during its first start on a fresh volume; one more start settles it.
@@ -84,6 +90,7 @@ up() {
   write_env
   env -i PATH="$PATH" HOME="$HOME" bash -c "set -a; . '$DIR/env'; set +a; exec bin/migrate" >"$DIR/migrate.log" 2>&1 ||
     { echo "migration failed; see $DIR/migrate.log" >&2; exit 1; }
+  seed
   env -i PATH="$PATH" HOME="$HOME" HTTP_PORT="$HTTP_PORT" METRICS_PORT="$METRICS_PORT" \
     bash -c "set -a; . '$DIR/env'; set +a; exec bin/server" >"$DIR/server.log" 2>&1 &
   echo $! > "$DIR/server.pid"

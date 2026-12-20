@@ -66,7 +66,7 @@ func TestTheProbeRouterServesOnlyTheProbes(t *testing.T) {
 func TestEveryUserOperationNeedsAnIdentityThenAnswers501UntilBuilt(t *testing.T) {
 	r := newTestRouter(t, okPing(), nil)
 	tenant := uuid.New()
-	paths := []string{"/api/v1/analytics/pipeline", "/api/v1/tenders/" + uuid.NewString() + "/progress", "/api/v1/workload"}
+	paths := []string{"/api/v1/tenders/" + uuid.NewString() + "/progress", "/api/v1/workload"}
 
 	for _, p := range paths {
 		w := send(r, "GET", p, nil)

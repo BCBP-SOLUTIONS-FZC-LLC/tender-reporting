@@ -1,0 +1,13 @@
+{
+  "mappings": [
+    {
+      "name": "tender-acl: batch grant check (TAC-5), no grant on any Tender asked about",
+      "request": { "method": "POST", "urlPathPattern": "/tender-acl/internal/tenants/[0-9a-f-]{36}/acl/batch-check" },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "body": "{\"results\":[{{#each (jsonPath request.body '$.items')}}{\"has_access\":false,\"access_level\":\"none\"}{{#unless @last}},{{/unless}}{{/each}}]}"
+      }
+    }
+  ]
+}
