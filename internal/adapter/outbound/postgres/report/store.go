@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
@@ -22,19 +24,25 @@ import (
 )
 
 type Store struct {
-	pool *pgcommon.Pool
+	pool             *pgcommon.Pool
+	analyticsTimeout time.Duration
 }
 
 var _ port.ReportStore = (*Store)(nil)
 
-func New(pool *pgcommon.Pool) *Store { return &Store{pool: pool} }
+// New makes the store; analyticsTimeout is the statement timeout of an analytics query (LLD §8.1).
+func New(pool *pgcommon.Pool, analyticsTimeout time.Duration) *Store {
+	return &Store{pool: pool, analyticsTimeout: analyticsTimeout}
+}
 
 func (s *Store) run(ctx context.Context, fn func(q *sqlcgen.Queries) error) error {
 	return postgres.Exec(ctx, s.pool, func(db postgres.DBTX) error { return fn(sqlcgen.New(db)) })
 }
 
 func (s *Store) UseAnalyticsTimeout(ctx context.Context) error {
-	return s.run(ctx, func(q *sqlcgen.Queries) error { return q.SetAnalyticsTimeout(ctx) }) //nolint:wrapcheck // the caller names the operation
+	return s.run(ctx, func(q *sqlcgen.Queries) error {
+		return q.SetAnalyticsTimeout(ctx, strconv.FormatInt(s.analyticsTimeout.Milliseconds(), 10))
+	}) //nolint:wrapcheck // the caller names the operation
 }
 
 func (s *Store) RestrictedTenders(ctx context.Context, tenantID uuid.UUID, generation int32, scope port.RestrictedScope) ([]uuid.UUID, error) {

@@ -586,15 +586,16 @@ func (q *Queries) RestrictedTenders(ctx context.Context, arg RestrictedTendersPa
 
 const setAnalyticsTimeout = `-- name: SetAnalyticsTimeout :exec
 
-SELECT set_config('statement_timeout', '15000', true)
+SELECT set_config('statement_timeout', $1::text, true)
 `
 
 // Every query reads one generation of one tenant and leaves out each restricted row whose Tender the reader holds no grant
 // on: @granted lists the restricted Tenders the reader may see (LLD §2.4 item 5). An empty list hides every restricted
 // Tender. The list is text, since a pool behind PgBouncer sends its arguments in the simple protocol, which has no
 // encoding for a list of uuid values. A date range is inclusive at both ends, in UTC (LLD §2.5).
-// An analytics query holds 15 seconds, where the pool's default is 5 (LLD §7.3). The setting lasts for the transaction.
-func (q *Queries) SetAnalyticsTimeout(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, setAnalyticsTimeout)
+// An analytics query holds the analytics statement timeout (15 seconds by default), where the pool's default is 5
+// (LLD §7.3, §8.1). The setting lasts for the transaction.
+func (q *Queries) SetAnalyticsTimeout(ctx context.Context, millis string) error {
+	_, err := q.db.Exec(ctx, setAnalyticsTimeout, millis)
 	return err
 }

@@ -4,8 +4,9 @@
 -- encoding for a list of uuid values. A date range is inclusive at both ends, in UTC (LLD §2.5).
 
 -- name: SetAnalyticsTimeout :exec
--- An analytics query holds 15 seconds, where the pool's default is 5 (LLD §7.3). The setting lasts for the transaction.
-SELECT set_config('statement_timeout', '15000', true);
+-- An analytics query holds the analytics statement timeout (15 seconds by default), where the pool's default is 5
+-- (LLD §7.3, §8.1). The setting lasts for the transaction.
+SELECT set_config('statement_timeout', @millis::text, true);
 
 -- name: RestrictedTenders :many
 -- The restricted Tenders of the rows a report reads (LLD §2.4 item 3).

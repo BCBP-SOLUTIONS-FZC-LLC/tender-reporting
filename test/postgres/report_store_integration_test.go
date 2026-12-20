@@ -32,7 +32,7 @@ const current int32 = 2
 func newReportRig(t *testing.T) *reportRig {
 	t.Helper()
 	pool := appPool(t)
-	return &reportRig{storeRig: newStoreRig(t), reports: reportstore.New(pool), read: postgres.NewTransactor(pool, port.NopMetrics{})}
+	return &reportRig{storeRig: newStoreRig(t), reports: reportstore.New(pool, 15*time.Second), read: postgres.NewTransactor(pool, port.NopMetrics{})}
 }
 
 func (r *reportRig) inSnapshot(fn func(ctx context.Context)) {
@@ -155,7 +155,7 @@ func TestEveryReportQueryRunsThroughAPoolInPgBouncerMode(t *testing.T) {
 	bouncer.PGBouncerMode = true
 	pool, err := openPool(t, postgres.RoleApp, postgres.PoolSpec{Name: "app_bouncer", Role: postgres.RoleApp, TenantScoped: true}, bouncer)
 	require.NoError(t, err)
-	store, tx := reportstore.New(pool), postgres.NewTransactor(pool, port.NopMetrics{})
+	store, tx := reportstore.New(pool, 15*time.Second), postgres.NewTransactor(pool, port.NopMetrics{})
 	someone := newID()
 	f := r.filter("2026-01-01", "2026-06-30", domain.BySector, someone)
 	f.Granted = []uuid.UUID{someone}
@@ -439,8 +439,9 @@ func TestRatesReadsTheBaseCurrencyAndTheRateListOfTheGenerationAndNothingForATen
 	assert.Equal(t, []domain.Rate{{Currency: "EUR", Rate: "1.10", AsOf: "2026-12-01"}}, got.Entries)
 }
 
-func TestAnalyticsTimeoutHoldsFifteenSecondsForTheTransactionOnly(t *testing.T) {
+func TestAnalyticsTimeoutHoldsTheConfiguredTimeForTheTransactionOnly(t *testing.T) {
 	r := newReportRig(t)
+	r.reports = reportstore.New(appPool(t), 7*time.Second)
 	show := func(ctx context.Context) string {
 		var v string
 		require.NoError(t, postgres.Exec(ctx, appPool(t), func(db postgres.DBTX) error {
@@ -457,7 +458,7 @@ func TestAnalyticsTimeoutHoldsFifteenSecondsForTheTransactionOnly(t *testing.T) 
 	var after string
 	r.inSnapshot(func(ctx context.Context) { after = show(ctx) })
 
-	assert.Equal(t, "15s", during)
+	assert.Equal(t, "7s", during)
 	assert.Equal(t, before, after, "the setting ends with the transaction")
-	assert.NotEqual(t, "15s", before)
+	assert.NotEqual(t, "7s", before)
 }

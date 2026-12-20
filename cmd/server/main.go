@@ -75,7 +75,7 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 	tenants := tenant.New(tx, states, readmodel.New(app), systemClock{})
 	acl := tenderacl.New(peer.New(peer.TenderACL, cfg.Peers["TENDER_ACL"].BaseURL, nil).WithMetrics(m), cfg.Peers["TENDER_ACL"].Timeout)
 	departments := catalog.New(peer.New(peer.Catalog, cfg.Peers["CATALOG"].BaseURL, nil).WithMetrics(m), cfg.Peers["CATALOG"].Timeout, systemClock{}, m)
-	reports := reportservice.New(reportservice.Deps{Tx: tx, States: states, Store: reportstore.New(app), ACL: acl, Departments: departments})
+	reports := reportservice.New(reportservice.Deps{Tx: tx, States: states, Store: reportstore.New(app, cfg.Database.AnalyticsStatementTimeout), ACL: acl, Departments: departments})
 	views := viewservice.New(viewservice.Deps{
 		Tx: tx, States: states, Store: viewstore.New(app), ACL: acl, Departments: departments,
 		Engine: engine.NewTasks(peer.New(peer.WorkflowEngine, cfg.Peers["ENGINE"].BaseURL, nil).WithMetrics(m), cfg.Peers["ENGINE"].Timeout),
