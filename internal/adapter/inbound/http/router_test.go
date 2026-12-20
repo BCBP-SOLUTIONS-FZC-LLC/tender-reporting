@@ -1,6 +1,7 @@
 package http
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -53,6 +54,31 @@ func TestProbesNeedNoIdentityAndHealthzChecksNothing(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, send(r, "GET", "/readyz", nil).Code)
 	assert.Equal(t, http.StatusServiceUnavailable, send(r, "HEAD", "/readyz", nil).Code)
 	assert.Equal(t, http.StatusOK, send(newTestRouter(t, okPing(), nil), "GET", "/readyz", nil).Code)
+}
+
+func TestAProbeAnswersOnlyItsMethodsAndItsExactPath(t *testing.T) {
+	r := newTestRouter(t, okPing(), nil)
+
+	w := send(r, "POST", "/healthz", nil)
+	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
+	assert.Equal(t, "GET, HEAD", w.Header().Get("Allow"))
+
+	for _, path := range []string{"/healthz/", "/readyz/"} {
+		w := send(r, "GET", path, nil)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+		assert.Empty(t, w.Header().Get("Location"), "%s is not redirected", path)
+	}
+}
+
+func TestNewRouterReturnsTheErrorOfAnUnreadableSpec(t *testing.T) {
+	boom := errors.New("spec unreadable")
+
+	r, err := NewRouter(Config{
+		Gin: testGin, DB: okPing(), Operations: func() (map[string]bool, error) { return nil, boom },
+	})
+
+	require.ErrorIs(t, err, boom)
+	assert.Nil(t, r)
 }
 
 func TestTheProbeRouterServesOnlyTheProbes(t *testing.T) {

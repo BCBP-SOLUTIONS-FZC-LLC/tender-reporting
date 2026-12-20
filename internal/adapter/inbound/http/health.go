@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
@@ -67,21 +66,28 @@ func readyz(db Pinger, info []Dependency, shuttingDown func() bool) gin.HandlerF
 	}
 }
 
+// probeAll asks every peer and gives up at ctx's deadline: a peer that has not answered by then is reported unavailable,
+// even when its ping ignores the context, so no peer holds the readiness answer open (LLD §8.1 item 1). The channel is
+// buffered, so a late answer is dropped and its goroutine ends.
 func probeAll(ctx context.Context, deps []Dependency) map[string]string {
-	out := make(map[string]string, len(deps))
-	var mu sync.Mutex
-	var wg sync.WaitGroup
+	type answer struct{ name, status string }
+	answers := make(chan answer, len(deps))
 	for _, d := range deps {
-		wg.Add(1)
-		go func(d Dependency) {
-			defer wg.Done()
-			s := status(d.Ping.Ping(ctx))
-			mu.Lock()
-			out[d.Name] = s
-			mu.Unlock()
-		}(d)
+		go func() { answers <- answer{d.Name, status(d.Ping.Ping(ctx))} }()
 	}
-	wg.Wait()
+	out := make(map[string]string, len(deps))
+	for len(out) < len(deps) {
+		select {
+		case a := <-answers:
+			out[a.name] = a.status
+		case <-ctx.Done():
+			for _, d := range deps {
+				if _, ok := out[d.Name]; !ok {
+					out[d.Name] = "unavailable"
+				}
+			}
+		}
+	}
 	return out
 }
 

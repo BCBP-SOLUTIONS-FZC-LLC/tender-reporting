@@ -88,6 +88,41 @@ func TestUserIdentityRefusesAMissingOrMalformedHeaderWithIdentityMissing(t *test
 	}
 }
 
+func TestUserIdentityTakesOnlyTheCanonical36CharacterUUIDForm(t *testing.T) {
+	tenant := uuid.New()
+	forms := map[string]string{
+		"braces":    "{" + tenant.String() + "}",
+		"urn":       "urn:uuid:" + tenant.String(),
+		"no hyphen": strings.ReplaceAll(tenant.String(), "-", ""),
+	}
+	for name, value := range forms {
+		var seen identity.Identity
+		h := gatewayHeaders(tenant)
+		h[headerTenantID] = value
+
+		w := send(identityEngine(t, &seen, UserIdentity()), "GET", "/t/"+tenant.String(), h)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code, name)
+		assert.Contains(t, w.Body.String(), `"errorCode":"IDENTITY_MISSING"`, name)
+	}
+
+	var seen identity.Identity
+	h := gatewayHeaders(tenant)
+	h[headerTenantID] = strings.ToUpper(tenant.String())
+
+	w := send(identityEngine(t, &seen, UserIdentity()), "GET", "/t/"+tenant.String(), h)
+
+	assert.Equal(t, http.StatusNoContent, w.Code, "a 36-character UUID is accepted whatever its letter case")
+	assert.Equal(t, tenant, seen.TenantID)
+}
+
+func TestCallerOfARequestWithNoIdentityIsEmpty(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+
+	assert.Equal(t, identity.Identity{}, Caller(c))
+}
+
 func TestUserIdentityTakesAnEmptyRolesHeaderAsNoRoles(t *testing.T) {
 	var seen identity.Identity
 	tenant := uuid.New()

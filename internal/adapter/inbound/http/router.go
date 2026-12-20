@@ -26,6 +26,8 @@ type Config struct {
 	// Live, when set, must hold for /healthz to answer 200; the worker's liveness checks its consumers' ticks.
 	Live   func() bool
 	Routes Routes
+	// Operations lists the operations of the OpenAPI file; nil reads the embedded one.
+	Operations func() (map[string]bool, error)
 	// Callers admit the mesh routes that are not built yet; a built route names its own.
 	Callers MeshCallers
 	Log     port.Logger
@@ -62,7 +64,11 @@ func NewProbeRouter(cfg Config) *gin.Engine { return newEngine(cfg) }
 func NewRouter(cfg Config) (*gin.Engine, error) {
 	r := newEngine(cfg)
 
-	ops, err := apispec.Operations()
+	operations := cfg.Operations
+	if operations == nil {
+		operations = apispec.Operations
+	}
+	ops, err := operations()
 	if err != nil {
 		return nil, err
 	}

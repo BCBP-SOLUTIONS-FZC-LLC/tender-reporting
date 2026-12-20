@@ -10,6 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestTheDependencyNamesAreThoseOfTheMetricsLabels(t *testing.T) {
+	assert.Equal(t, []string{"tender-service", "workflow-engine", "tender-acl", "catalog"},
+		[]string{TenderService, WorkflowEngine, TenderACL, Catalog}, "LLD §7.4 item 2")
+}
+
 func TestProbeAsksHealthzAndAcceptsA2xx(t *testing.T) {
 	var path string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { path = r.URL.Path }))
