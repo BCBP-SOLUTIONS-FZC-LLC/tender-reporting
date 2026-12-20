@@ -121,7 +121,7 @@ The Tender Reporting Service is the reporting read side of the Tender subsystem 
 
 1. `tenant_state` holds, per tenant, the current generation, the generation being rebuilt during a rebuild, the next generation number to hand out, the rebuild's lease, the last restore cutoff and a deletion marker.
 2. Every read-model row carries the generation it belongs to. A reader reads the tenant's current generation only.
-3. An event transaction reads the tenant's `tenant_state` row with a shared lock, then applies the event to the current generation and, during a rebuild, to the rebuilding generation, each under the ordering rules. The flip takes an exclusive lock, so it waits for every event transaction in flight.
+3. An event transaction reads the tenant's `tenant_state` row with a key-share lock (`FOR KEY SHARE`), then applies the event to the current generation and, during a rebuild, to the rebuilding generation, each under the ordering rules. Two event transactions of one tenant may both update the row's `last_applied_at`, which a key-share lock allows and a share lock would deadlock. The flip and the deletion marker take an update lock (`FOR UPDATE`), so each waits for every event transaction in flight.
 4. A rebuild of a tenant:
    1. is requested by setting `rebuild_requested_at`; a request also raises `restore_cutoff` to its cutoff when one is given and later. A runner claims a tenant with no `deleted_at` whose lease is free and that has a request, or a rebuilding generation whose lease expired; it takes the lease, clears the request, sets the rebuilding generation to `next_generation` and raises `next_generation` by one. A request that arrives during a rebuild waits, and a new rebuild runs after the flip;
    2. reads every page of the Tender export (`tender`, `deliverable`, `section`, `record`, `outcome`, `exchange_rates`) and every page of the engine's open-task read into the rebuilding generation, applying each item under the ordering rules and extending the lease after each page;
@@ -437,7 +437,7 @@ The operator tooling is the mesh identity in the chart value `mesh.callers.opera
 
 ### 5.1 Event handlers
 
-Both streams are consumed through platform-events with the inbox of §3.9. A handler runs in one transaction that claims the envelope id in `processed_events`, reads `tenant_state` with a shared lock, applies the event to the current and, during a rebuild, the rebuilding generation, and raises `last_applied_at` to the envelope time when later.
+Both streams are consumed through platform-events with the inbox of §3.9. A handler runs in one transaction that claims the envelope id in `processed_events`, reads `tenant_state` with a key-share lock (§2.3 rule 3), applies the event to the current and, during a rebuild, the rebuilding generation, and raises `last_applied_at` to the envelope time when later.
 
 | Stream | Types | Effect |
 | :--- | :--- | :--- |
@@ -511,7 +511,7 @@ Egress, through a default-deny NetworkPolicy:
 | `tender-reporting` | Deployment, 2 to 6 replicas | The three user routes and the three mesh routes | `tender-reporting`; `tr_app` (the deletion route switches to `tr_tenant_delete` with `SET LOCAL ROLE`) |
 | `tender-reporting-worker` | Deployment, 2 to 8 replicas, scaled on the depth of both queues | The consumers of `tender-reporting-q` and `wf-workflow-reporting-q`; the rebuild runner, which claims requested tenants through `claim_rebuild_requests` every 10 seconds, one tenant per runner at a time, including a tenant whose rebuild lease expired | `tender-reporting`; `tr_worker` |
 | `tender-reporting-inbox-prune` | CronJob, daily 03:30 UTC | Deletes `processed_events` rows older than 8 days | `tender-reporting`; `tr_worker` |
-| `tender-reporting-migrate` | Helm `pre-install` and `pre-upgrade` Job | The service's migrations, then the platform-events inbox migrations | `tender-reporting-migrator`; `tr_migrator` |
+| `tender-reporting-migrate` | Helm `pre-install` and `pre-upgrade` Job | The platform-events inbox migrations, then the service's migrations, which grant on the inbox table and so need it to exist | `tender-reporting-migrator`; `tr_migrator` |
 
 1. The CronJob has `concurrencyPolicy: Forbid`, pushes `job_last_success_timestamp_seconds`, `job_interval_seconds` and `job_stale_after_seconds` on success, and exits non-zero on failure.
 2. The runner extends its lease after each page and every `leaseSeconds / 2` while it waits between retries, and ticks its liveness heartbeat while it waits. The worker exposes `rebuild_duration_seconds`, `rebuild_failures_total` and `oldest_seeding_age_seconds` on its metrics port; nothing per tenant is pushed.
@@ -604,7 +604,7 @@ The resolved ids of `TENDER_BD` and `CONTRACTS` are cached in process: fresh for
 | Two events of one transaction | They carry the same `chain_seq`, and each applies to its own group. |
 | A claim before its task's creation | The row is created with the lead; the creation fills only the empty columns. |
 | A task's end before its creation | The row is created ended and never reopens. |
-| A rebuild while events arrive | Events apply to both generations under the shared lock; the flip makes the rebuilt one current. |
+| A rebuild while events arrive | Events apply to both generations under the key-share lock; the flip makes the rebuilt one current. |
 | Two rebuild requests for one tenant | The second is kept, its cutoff raised when later, and a new rebuild follows the flip. |
 | A Tender purged at the end of its retention | Its rows stay until the next rebuild, which leaves them out; its outcome row stays in every generation. |
 | A restricted Tender with an outcome | The outcome row is restricted too, and outcome reports leave it out for a reader without a grant. |

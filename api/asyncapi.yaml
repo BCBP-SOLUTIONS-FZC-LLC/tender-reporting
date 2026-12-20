@@ -3554,11 +3554,9 @@ components:
             format: uuid
         cascade_source:
           type: string
-          description: what failed the task (instance_cancel
-          instance_terminate: null
-          instance_failed: null
-          or stage_fail for a task failed by its own stage): null
+          description: what failed the task (instance_cancel, instance_terminate, instance_failed, or stage_fail
+            for a task failed by its own stage)
         error_class:
           type: string
-          description: the error class the connector failed the task with
-          free text of at most 100 bytes; present only when cascade_source is stage_fail: null
+          description: the error class the connector failed the task with, free text of at most 100 bytes; present
+            only when cascade_source is stage_fail
