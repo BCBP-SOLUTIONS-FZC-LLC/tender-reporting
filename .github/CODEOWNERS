@@ -1,0 +1,23 @@
+# Default owner of the whole repository.
+* @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+
+# Workflow, build and repository configuration need explicit sign-off.
+.github/ @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+Makefile @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+Dockerfile @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+docker-compose.yml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+docker-compose.blackbox.yml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+.go-arch-lint.yml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+.golangci.yml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+
+# Migrations are irreversible once applied in production, and every workload
+# runs against the same schema, the roles and row-level security policies of LLD §6.1 included.
+db/migrations/ @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+
+# Published contracts. The API contract is copied from the design; the event
+# contract describes the two consumed streams.
+api/openapi.yaml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers
+api/asyncapi.yaml @BCBP-SOLUTIONS-FZC-LLC/platform-engineers @BCBP-SOLUTIONS-FZC-LLC/platform-team
+
+# The chart and its alert rules.
+deploy/ @BCBP-SOLUTIONS-FZC-LLC/platform-engineers @BCBP-SOLUTIONS-FZC-LLC/platform-team

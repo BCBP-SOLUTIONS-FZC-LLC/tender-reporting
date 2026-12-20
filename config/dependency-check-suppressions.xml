@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppressions, the only place a finding may be
+  suppressed. Every entry needs a reason and an owner in <notes>, and an expiry
+  in the until attribute; re-check it then. CVEs are listed one by one, so a new
+  CVE on the same module still fails the scan.
+
+  Empty: nothing is suppressed yet. The first scan of this module graph decides
+  which name-match false positives (the analyzer matches go list -m all by name)
+  need an entry; do not copy another service's list unchecked.
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+</suppressions>
