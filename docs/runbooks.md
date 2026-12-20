@@ -66,7 +66,7 @@ Alert: `TenderReportingDeadLetters` (ticket). A dead-letter queue of `tender-rep
 
 1. Read the message and its reason attribute. A message that fails its schema is a publisher defect; tell the Tender or Workflow team.
 2. After the cause is fixed, redrive the queue from the SQS console. An event applies once whatever the number of redeliveries, because the inbox claims it.
-3. An event type this version does not know is acknowledged and never reaches the dead-letter queue; it is counted on `events_dropped_total{reason="unknown_type"}`.
+3. An event type this version does not know is acknowledged and never reaches the dead-letter queue; it is counted on `events_dropped_total{reason="unknown_type"}`. A task event of another workflow (a subject or business key that is not a UUID) is skipped the same way and counted on `events_dropped_total{reason="not_tender"}`.
 
 ## Rebuild
 

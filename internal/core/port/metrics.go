@@ -8,7 +8,7 @@ type Metrics interface {
 	SecurityEvent(event string)
 	// CatalogCodeMissing counts a department code the Catalog no longer knows.
 	CatalogCodeMissing(code string)
-	// EventDropped counts an event dropped for a reason: cutoff, deleted_tenant or unknown_type.
+	// EventDropped counts an event dropped for a reason: cutoff, deleted_tenant, unknown_type or not_tender.
 	EventDropped(reason string)
 	// EventApplyLag records the seconds from an event's envelope time to its application, by stream.
 	EventApplyLag(stream string, lag time.Duration)

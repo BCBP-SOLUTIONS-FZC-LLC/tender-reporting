@@ -21,8 +21,11 @@ const (
 var (
 	// ErrUnknownType is a type the stream's handlers do not list: it is acknowledged and ignored (LLD §5.1 item 1).
 	ErrUnknownType = errors.New("readmodel: unknown event type")
-	// ErrInvalidPayload is a payload that fails its schema: it goes to the dead-letter queue (LLD §5.1 item 2).
+	// ErrInvalidPayload is a payload that fails its schema: it goes to the dead-letter queue (LLD §5.1 item 3).
 	ErrInvalidPayload = errors.New("readmodel: invalid event payload")
+	// ErrNotTender is an engine task event whose subject or business key is not a UUID: it belongs to another workflow
+	// and is acknowledged and skipped (LLD §5.1 item 2).
+	ErrNotTender = errors.New("readmodel: task of another workflow")
 )
 
 var (
@@ -486,11 +489,11 @@ func decodeWorkflow(eventType string, eventTime time.Time, data []byte) ([]Comma
 	}
 	tenderID, err := uuid.Parse(in.SubjectID)
 	if err != nil {
-		return nil, invalid("subject_id is not a Tender id")
+		return nil, fmt.Errorf("%w: subject_id is not a Tender id", ErrNotTender)
 	}
 	stageID, err := uuid.Parse(in.BusinessKey)
 	if err != nil {
-		return nil, invalid("business_key is not a Stage id")
+		return nil, fmt.Errorf("%w: business_key is not a Stage id", ErrNotTender)
 	}
 	if in.TaskID == uuid.Nil || in.NodeKey == "" || in.DepartmentID == uuid.Nil {
 		return nil, invalid("task_id, node_key or department_id is missing")

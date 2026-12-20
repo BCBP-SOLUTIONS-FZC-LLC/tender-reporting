@@ -438,8 +438,6 @@ func TestDecodeRefusesAPayloadThatFailsItsSchema(t *testing.T) {
 		"rate bad currency":         {StreamTender, "TenderTenantExchangeRatesChanged", `{"base_currency":"USD","settings_version":1,"rates":[{"currency":"eur","rate":"1","as_of":"2026-12-01"}]}`},
 		"base currency bad":         {StreamTender, "TenderTenantExchangeRatesChanged", `{"base_currency":"usd","settings_version":1,"rates":[]}`},
 		"task without id":           {StreamWorkflow, "WorkflowTaskCreated", `{"subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`},
-		"task subject not a uuid":   {StreamWorkflow, "WorkflowTaskCreated", `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"x","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`},
-		"task stage not a uuid":     {StreamWorkflow, "WorkflowTaskCreated", `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"x","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`},
 		"task without node":         {StreamWorkflow, "WorkflowTaskCreated", `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"0198c0a2-0000-7000-8000-000000000010","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`},
 		"task without department":   {StreamWorkflow, "WorkflowTaskCreated", `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n"}`},
 		"claim without claimer":     {StreamWorkflow, "WorkflowTaskClaimed", `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`},
@@ -449,6 +447,20 @@ func TestDecodeRefusesAPayloadThatFailsItsSchema(t *testing.T) {
 		cmds, err := Decode(c.stream, c.typ, evTime, []byte(c.payload))
 
 		assert.ErrorIs(t, err, ErrInvalidPayload, name)
+		assert.Nil(t, cmds, name)
+	}
+}
+
+func TestDecodeAnEngineTaskWhoseSubjectOrBusinessKeyIsNotAUUIDBelongsToAnotherWorkflow(t *testing.T) {
+	for name, payload := range map[string]string{
+		"subject":      `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"x","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`,
+		"business key": `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"x","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`,
+		"both empty":   `{"task_id":"0198c0a2-0000-7000-8000-000000000020","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`,
+	} {
+		cmds, err := Decode(StreamWorkflow, "WorkflowTaskCreated", evTime, []byte(payload))
+
+		assert.ErrorIs(t, err, ErrNotTender, name)
+		assert.NotErrorIs(t, err, ErrInvalidPayload, name)
 		assert.Nil(t, cmds, name)
 	}
 }

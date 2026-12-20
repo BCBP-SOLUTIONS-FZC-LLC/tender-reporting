@@ -70,7 +70,11 @@ func (d *Dispatcher) Handle(ctx context.Context, env events.Envelope[json.RawMes
 	switch {
 	case errors.Is(err, readmodel.ErrUnknownType):
 		d.metrics.EventDropped("unknown_type")
-		d.log.Warn("inbound event of an unknown type", map[string]any{"stream": string(d.stream), "type": env.Type, "event_id": env.ID})
+		d.log.Warn("inbound event of an unknown type", d.fields(env))
+		return nil
+	case errors.Is(err, readmodel.ErrNotTender):
+		d.metrics.EventDropped("not_tender")
+		d.log.Warn("inbound task event of another workflow", d.fields(env))
 		return nil
 	case err != nil:
 		return d.deadLetter(ctx, env, ReasonSchemaViolation)
@@ -84,9 +88,31 @@ func (d *Dispatcher) Handle(ctx context.Context, env events.Envelope[json.RawMes
 	return err //nolint:wrapcheck // the consumer redelivers on any error
 }
 
+// fields are the log fields of an event: its tenant, type, event id and trace id, and its Tender id where the payload
+// names one (LLD §7.4 item 1). An engine task names its Tender in `subject_id`.
+func (d *Dispatcher) fields(env events.Envelope[json.RawMessage]) map[string]any {
+	out := map[string]any{"stream": string(d.stream), "tenant_id": env.TenantID, "type": env.Type, "event_id": env.ID, "trace_id": env.TraceID}
+	var p struct {
+		TenderID  string `json:"tender_id"`
+		SubjectID string `json:"subject_id"`
+	}
+	if json.Unmarshal(env.Payload, &p) != nil {
+		return out
+	}
+	for _, id := range []string{p.TenderID, p.SubjectID} {
+		if _, err := uuid.Parse(id); err == nil {
+			out["tender_id"] = id
+			break
+		}
+	}
+	return out
+}
+
 // deadLetter forwards the original transport message to the queue's dead-letter queue; the consumer then deletes it.
 func (d *Dispatcher) deadLetter(ctx context.Context, env events.Envelope[json.RawMessage], reason string) error {
-	d.log.Warn("inbound event dead-lettered", map[string]any{"stream": string(d.stream), "type": env.Type, "event_id": env.ID, "reason": reason})
+	fields := d.fields(env)
+	fields["reason"] = reason
+	d.log.Warn("inbound event dead-lettered", fields)
 	src, ok := events.SourceMessageFromContext(ctx)
 	if !ok {
 		return errors.New("events: no source message to dead-letter")

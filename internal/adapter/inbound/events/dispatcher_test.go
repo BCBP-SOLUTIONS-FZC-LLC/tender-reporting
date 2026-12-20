@@ -25,12 +25,15 @@ var (
 	clock  = time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 )
 
-type nopLogger struct{}
+// recLogger keeps the fields of each warning; the mock consumer calls the handler on the test's goroutine.
+type recLogger struct{ warned []map[string]any }
 
-func (nopLogger) Debug(string, map[string]any) {}
-func (nopLogger) Info(string, map[string]any)  {}
-func (nopLogger) Warn(string, map[string]any)  {}
-func (nopLogger) Error(string, map[string]any) {}
+func (*recLogger) Debug(string, map[string]any) {}
+func (*recLogger) Info(string, map[string]any)  {}
+func (l *recLogger) Warn(_ string, fields map[string]any) {
+	l.warned = append(l.warned, fields)
+}
+func (*recLogger) Error(string, map[string]any) {}
 
 // claimer runs fn once as the inbox does for a first delivery and records how often it was called.
 type claimer struct {
@@ -67,12 +70,13 @@ type rig struct {
 	dlq     *mock.DLQPublisher
 	metrics *mocks.MockMetrics
 	cons    *mock.Consumer
+	log     *recLogger
 }
 
 func newRig(t *testing.T, stream readmodel.Stream) *rig {
 	t.Helper()
-	r := &rig{claim: &claimer{}, ingest: &ingester{}, dlq: &mock.DLQPublisher{}, metrics: mocks.NewMockMetrics(gomock.NewController(t))}
-	d := NewDispatcher(stream, ConsumerTender, r.claim, r.ingest, r.dlq, r.metrics, nopLogger{})
+	r := &rig{claim: &claimer{}, ingest: &ingester{}, dlq: &mock.DLQPublisher{}, metrics: mocks.NewMockMetrics(gomock.NewController(t)), log: &recLogger{}}
+	d := NewDispatcher(stream, ConsumerTender, r.claim, r.ingest, r.dlq, r.metrics, r.log)
 	d.now = func() time.Time { return clock }
 	r.cons = &mock.Consumer{QueueURL: "https://sqs.test/q"}
 	r.cons.SetHandler(d.Handle)
@@ -142,6 +146,40 @@ func TestHandleAcknowledgesAnUnknownTypeAndCountsIt(t *testing.T) {
 	assert.Empty(t, r.dlq.Sent())
 }
 
+func TestHandleSkipsATaskOfAnotherWorkflowAndCountsIt(t *testing.T) {
+	for name, data := range map[string]string{
+		"subject":      `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"order-17","business_key":"0198c0a2-0000-7000-8000-000000000010","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`,
+		"business key": `{"task_id":"0198c0a2-0000-7000-8000-000000000020","subject_id":"0198c0a2-0000-7000-8000-000000000001","business_key":"x","node_key":"n","department_id":"0198c0a2-0000-7000-8000-0000000000a1"}`,
+	} {
+		r := newRig(t, readmodel.StreamWorkflow)
+		r.metrics.EXPECT().EventDropped("not_tender")
+
+		require.NoError(t, r.cons.Inject(envelope(tenant.String(), "WorkflowTaskCreated", data)), name)
+
+		assert.Zero(t, r.claim.calls, name)
+		assert.Empty(t, r.dlq.Sent(), name)
+	}
+}
+
+func TestHandleLogsAnEventWithItsTenantTypeTenderIdEventIdAndTraceId(t *testing.T) {
+	r := newRig(t, readmodel.StreamTender)
+	env := envelope(tenant.String(), "TenderWon", `[1]`)
+	env.TraceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	withTender := envelope(tenant.String(), "TenderRestricted", `{"tender_id":"`+tender.String()+`","chain_seq":"x"}`)
+	withTender.TraceID = env.TraceID
+
+	require.NoError(t, r.cons.Inject(env))
+	require.NoError(t, r.cons.Inject(withTender))
+
+	require.Len(t, r.log.warned, 2)
+	assert.Equal(t, map[string]any{
+		"stream": "tender-reporting-q", "tenant_id": tenant.String(), "type": "TenderWon", "event_id": env.ID, "trace_id": env.TraceID, "reason": ReasonSchemaViolation,
+	}, r.log.warned[0], "no Tender id when the payload has none")
+	assert.Equal(t, tender.String(), r.log.warned[1]["tender_id"])
+	assert.Equal(t, tenant.String(), r.log.warned[1]["tenant_id"])
+	assert.Equal(t, withTender.ID, r.log.warned[1]["event_id"])
+}
+
 func TestHandleLeavesAFailedApplyForRedelivery(t *testing.T) {
 	r := newRig(t, readmodel.StreamTender)
 	boom := errors.New("database down")
@@ -165,7 +203,7 @@ func TestHandleAcknowledgesAnEventOfADeletedTenant(t *testing.T) {
 
 func TestHandleWithoutASourceMessageFailsTheDeadLetter(t *testing.T) {
 	r := newRig(t, readmodel.StreamTender)
-	d := NewDispatcher(readmodel.StreamTender, ConsumerTender, r.claim, r.ingest, r.dlq, r.metrics, nopLogger{})
+	d := NewDispatcher(readmodel.StreamTender, ConsumerTender, r.claim, r.ingest, r.dlq, r.metrics, r.log)
 
 	err := d.Handle(context.Background(), envelope("", "TenderRestricted", restricted()))
 
