@@ -75,7 +75,7 @@ func (q *Queries) SetTenderRestricted(ctx context.Context, arg SetTenderRestrict
 
 const upsertTenderDepartments = `-- name: UpsertTenderDepartments :exec
 INSERT INTO rm_tender (tenant_id, generation, tender_id, shared_department_ids, departments_version, departments_seq)
-VALUES ($1, $2, $3, $4::uuid[], $5, $6)
+VALUES ($1, $2, $3, ($4::text[])::uuid[], $5, $6)
 ON CONFLICT (tenant_id, generation, tender_id) DO UPDATE
 SET shared_department_ids = EXCLUDED.shared_department_ids, departments_version = EXCLUDED.departments_version,
     departments_seq = EXCLUDED.departments_seq, updated_at = now()
@@ -83,12 +83,12 @@ WHERE EXCLUDED.departments_seq >= rm_tender.departments_seq
 `
 
 type UpsertTenderDepartmentsParams struct {
-	TenantID            uuid.UUID   `db:"tenant_id"`
-	Generation          int32       `db:"generation"`
-	TenderID            uuid.UUID   `db:"tender_id"`
-	SharedDepartmentIds []uuid.UUID `db:"shared_department_ids"`
-	Version             int64       `db:"version"`
-	Seq                 int64       `db:"seq"`
+	TenantID            uuid.UUID `db:"tenant_id"`
+	Generation          int32     `db:"generation"`
+	TenderID            uuid.UUID `db:"tender_id"`
+	SharedDepartmentIds []string  `db:"shared_department_ids"`
+	Version             int64     `db:"version"`
+	Seq                 int64     `db:"seq"`
 }
 
 // The departments group (LLD §2.2 items 2 and 4).

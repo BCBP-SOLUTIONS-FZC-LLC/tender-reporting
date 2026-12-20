@@ -14,22 +14,22 @@ import (
 
 const claimTask = `-- name: ClaimTask :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET lead_user_id = EXCLUDED.lead_user_id
 WHERE rm_task.ended_at IS NULL
 `
 
 type ClaimTaskParams struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	LeadUserID      *uuid.UUID  `db:"lead_user_id"`
+	TenantID        uuid.UUID  `db:"tenant_id"`
+	Generation      int32      `db:"generation"`
+	TaskID          uuid.UUID  `db:"task_id"`
+	TenderID        uuid.UUID  `db:"tender_id"`
+	StageID         uuid.UUID  `db:"stage_id"`
+	NodeKey         string     `db:"node_key"`
+	DepartmentID    uuid.UUID  `db:"department_id"`
+	AssigneeUserIds []string   `db:"assignee_user_ids"`
+	LeadUserID      *uuid.UUID `db:"lead_user_id"`
 }
 
 // Sets the lead; the last claim to arrive stands (LLD §2.2 item 8).
@@ -50,7 +50,7 @@ func (q *Queries) ClaimTask(ctx context.Context, arg ClaimTaskParams) error {
 
 const createTask = `-- name: CreateTask :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, due_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET assignee_user_ids = CASE WHEN cardinality(rm_task.assignee_user_ids) = 0 THEN EXCLUDED.assignee_user_ids ELSE rm_task.assignee_user_ids END,
     due_at = COALESCE(rm_task.due_at, EXCLUDED.due_at)
@@ -58,15 +58,15 @@ WHERE rm_task.ended_at IS NULL
 `
 
 type CreateTaskParams struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	DueAt           *time.Time  `db:"due_at"`
+	TenantID        uuid.UUID  `db:"tenant_id"`
+	Generation      int32      `db:"generation"`
+	TaskID          uuid.UUID  `db:"task_id"`
+	TenderID        uuid.UUID  `db:"tender_id"`
+	StageID         uuid.UUID  `db:"stage_id"`
+	NodeKey         string     `db:"node_key"`
+	DepartmentID    uuid.UUID  `db:"department_id"`
+	AssigneeUserIds []string   `db:"assignee_user_ids"`
+	DueAt           *time.Time `db:"due_at"`
 }
 
 // Creates the row or fills only its empty columns; an ended task never changes again (LLD §2.2 item 8).
@@ -87,23 +87,23 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) error {
 
 const endTask = `-- name: EndTask :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, ended_at, end_reason)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9, $10)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET ended_at = EXCLUDED.ended_at, end_reason = EXCLUDED.end_reason
 WHERE rm_task.ended_at IS NULL
 `
 
 type EndTaskParams struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	EndedAt         *time.Time  `db:"ended_at"`
-	EndReason       *string     `db:"end_reason"`
+	TenantID        uuid.UUID  `db:"tenant_id"`
+	Generation      int32      `db:"generation"`
+	TaskID          uuid.UUID  `db:"task_id"`
+	TenderID        uuid.UUID  `db:"tender_id"`
+	StageID         uuid.UUID  `db:"stage_id"`
+	NodeKey         string     `db:"node_key"`
+	DepartmentID    uuid.UUID  `db:"department_id"`
+	AssigneeUserIds []string   `db:"assignee_user_ids"`
+	EndedAt         *time.Time `db:"ended_at"`
+	EndReason       *string    `db:"end_reason"`
 }
 
 // An end that arrives first creates the row as ended (LLD §2.2 item 8).
@@ -125,22 +125,22 @@ func (q *Queries) EndTask(ctx context.Context, arg EndTaskParams) error {
 
 const fillTaskLead = `-- name: FillTaskLead :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET lead_user_id = COALESCE(rm_task.lead_user_id, EXCLUDED.lead_user_id)
 WHERE rm_task.ended_at IS NULL
 `
 
 type FillTaskLeadParams struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	LeadUserID      *uuid.UUID  `db:"lead_user_id"`
+	TenantID        uuid.UUID  `db:"tenant_id"`
+	Generation      int32      `db:"generation"`
+	TaskID          uuid.UUID  `db:"task_id"`
+	TenderID        uuid.UUID  `db:"tender_id"`
+	StageID         uuid.UUID  `db:"stage_id"`
+	NodeKey         string     `db:"node_key"`
+	DepartmentID    uuid.UUID  `db:"department_id"`
+	AssigneeUserIds []string   `db:"assignee_user_ids"`
+	LeadUserID      *uuid.UUID `db:"lead_user_id"`
 }
 
 // The engine's open-task read sets the lead of a task only when it has none, so a claim or reassignment event that
@@ -185,7 +185,7 @@ func (q *Queries) MapTaskToDeliverable(ctx context.Context, arg MapTaskToDeliver
 
 const reassignTask = `-- name: ReassignTask :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[])
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET assignee_user_ids = array_append(array_remove(array_remove(rm_task.assignee_user_ids, $9::uuid), $10::uuid), $10::uuid),
     lead_user_id = CASE WHEN rm_task.lead_user_id = $9::uuid THEN $10::uuid ELSE rm_task.lead_user_id END
@@ -193,16 +193,16 @@ WHERE rm_task.ended_at IS NULL
 `
 
 type ReassignTaskParams struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	OldUserID       *uuid.UUID  `db:"old_user_id"`
-	NewUserID       uuid.UUID   `db:"new_user_id"`
+	TenantID        uuid.UUID  `db:"tenant_id"`
+	Generation      int32      `db:"generation"`
+	TaskID          uuid.UUID  `db:"task_id"`
+	TenderID        uuid.UUID  `db:"tender_id"`
+	StageID         uuid.UUID  `db:"stage_id"`
+	NodeKey         string     `db:"node_key"`
+	DepartmentID    uuid.UUID  `db:"department_id"`
+	AssigneeUserIds []string   `db:"assignee_user_ids"`
+	OldUserID       *uuid.UUID `db:"old_user_id"`
+	NewUserID       uuid.UUID  `db:"new_user_id"`
 }
 
 // Replaces the old holder with the new one, and moves the lead with the assignment when the old holder led (LLD §2.2 item 8).

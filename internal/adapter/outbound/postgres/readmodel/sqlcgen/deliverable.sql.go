@@ -42,7 +42,7 @@ INSERT INTO rm_deliverable (tenant_id, generation, deliverable_id, tender_id, st
                             owning_department_id, contributing_department_ids, state, prepare_node_key, review_node_key,
                             approve_node_key, owner_user_id, due_at, record_version, occurred_at, seq)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-        $8, $9::uuid[], $10, $11, $12,
+        $8, ($9::text[])::uuid[], $10, $11, $12,
         $13, $14, $15, $16, $17, $18)
 ON CONFLICT (tenant_id, generation, deliverable_id) DO UPDATE
 SET tender_id = EXCLUDED.tender_id,
@@ -71,7 +71,7 @@ type UpsertDeliverableParams struct {
 	PackageID                 *uuid.UUID  `db:"package_id"`
 	DeliverableKey            *string     `db:"deliverable_key"`
 	OwningDepartmentID        *uuid.UUID  `db:"owning_department_id"`
-	ContributingDepartmentIds []uuid.UUID `db:"contributing_department_ids"`
+	ContributingDepartmentIds []string    `db:"contributing_department_ids"`
 	State                     string      `db:"state"`
 	PrepareNodeKey            *string     `db:"prepare_node_key"`
 	ReviewNodeKey             *string     `db:"review_node_key"`

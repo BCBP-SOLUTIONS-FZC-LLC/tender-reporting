@@ -23,7 +23,7 @@ WHERE EXCLUDED.details_seq >= rm_tender.details_seq;
 -- name: UpsertTenderDepartments :exec
 -- The departments group (LLD §2.2 items 2 and 4).
 INSERT INTO rm_tender (tenant_id, generation, tender_id, shared_department_ids, departments_version, departments_seq)
-VALUES (@tenant_id, @generation, @tender_id, @shared_department_ids::uuid[], @version, @seq)
+VALUES (@tenant_id, @generation, @tender_id, (@shared_department_ids::text[])::uuid[], @version, @seq)
 ON CONFLICT (tenant_id, generation, tender_id) DO UPDATE
 SET shared_department_ids = EXCLUDED.shared_department_ids, departments_version = EXCLUDED.departments_version,
     departments_seq = EXCLUDED.departments_seq, updated_at = now()

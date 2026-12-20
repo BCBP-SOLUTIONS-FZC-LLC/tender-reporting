@@ -483,6 +483,46 @@ func TestPurgeOfEverythingRemovesEveryGenerationOfTheTenantOnly(t *testing.T) {
 	assert.Equal(t, map[int32]int{1: 7}, other.rowsByGeneration())
 }
 
+// PgBouncer's transaction mode sends every statement over the extended protocol with no prepared statement, so a list
+// of ids has to travel as text and be cast in the statement (LLD §6.1 item 1).
+func TestEveryCommandWithAListOfIDsAppliesThroughAPoolInPgBouncerMode(t *testing.T) {
+	r := newStoreRig(t)
+	bouncer := testDatabase
+	bouncer.PGBouncerMode = true
+	pool, err := openPool(t, postgres.RoleWorker, postgres.PoolSpec{Name: "worker_bouncer", Role: postgres.RoleWorker, TenantScoped: true}, bouncer)
+	require.NoError(t, err)
+	r.store = rmstore.New(pool)
+	r.tx = postgres.NewTransactor(pool, port.NopMetrics{})
+
+	tender, stage, dept, alice, bob := newID(), newID(), newID(), newID(), newID()
+	task := readmodel.Task{TaskID: newID(), TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{alice, bob}}
+	empty := readmodel.Task{TaskID: newID(), TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{}}
+	deliverable := newID()
+
+	r.apply(1,
+		readmodel.TenderDepartments{TenderID: tender, Seq: 1, Version: 1, SharedDepartmentIDs: []uuid.UUID{dept, alice}},
+		readmodel.TenderDepartments{TenderID: tender, Seq: 2, Version: 2, SharedDepartmentIDs: []uuid.UUID{}},
+		readmodel.Deliverable{
+			DeliverableID: deliverable, TenderID: tender, StageID: stage, DeliverableKey: "k", OwningDepartmentID: dept,
+			ContributingDepartmentIDs: []uuid.UUID{alice, bob}, State: "in_preparation", PrepareNodeKey: sptr("prep"), RecordVersion: 1, OccurredAt: t0, Seq: 1,
+		},
+		readmodel.TaskCreated{Task: task, DueAt: &t1},
+		readmodel.TaskClaimed{Task: task, ClaimedBy: alice},
+		readmodel.TaskLeadFilled{Task: task, LeadUserID: bob},
+		readmodel.TaskReassigned{Task: task, OldUserID: &alice, NewUserID: bob},
+		readmodel.TaskEnded{Task: task, Reason: readmodel.EndCompleted, At: t2},
+		readmodel.TaskCreated{Task: empty},
+	)
+
+	var shared, contributing []uuid.UUID
+	r.queryArgs(`SELECT shared_department_ids FROM rm_tender WHERE tenant_id = $1 AND tender_id = $2`, []any{tender}, &shared)
+	assert.Empty(t, shared, "the second event replaced the list whole")
+	r.queryArgs(`SELECT contributing_department_ids FROM rm_deliverable WHERE tenant_id = $1 AND deliverable_id = $2`, []any{deliverable}, &contributing)
+	assert.Equal(t, []uuid.UUID{alice, bob}, contributing)
+	assert.Equal(t, []uuid.UUID{bob}, r.task(task.TaskID).Assignees, "the reassignment replaced alice with bob in the list the creation stored")
+	assert.Empty(t, r.task(empty.TaskID).Assignees)
+}
+
 func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
 	r := newStoreRig(t)
 

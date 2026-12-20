@@ -27,6 +27,16 @@ var _ port.ReadModel = (*Store)(nil)
 
 func New(pool *pgcommon.Pool) *Store { return &Store{pool: pool} }
 
+// texts sends a list of ids as text, which the statement casts to uuid[]: a pool in PgBouncer mode has no prepared
+// statement to give the driver the parameter's type (LLD §6.1 item 1).
+func texts(ids []uuid.UUID) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = id.String()
+	}
+	return out
+}
+
 func (s *Store) run(ctx context.Context, fn func(q *sqlcgen.Queries) error) error {
 	return postgres.Exec(ctx, s.pool, func(db postgres.DBTX) error { return fn(sqlcgen.New(db)) })
 }
@@ -147,35 +157,35 @@ func (s *Store) Apply(ctx context.Context, tenantID uuid.UUID, generation int32,
 			return w.task(c.Task, func() error {
 				return q.CreateTask(ctx, sqlcgen.CreateTaskParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
-					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, DueAt: c.DueAt,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: texts(c.AssigneeUserIDs), DueAt: c.DueAt,
 				})
 			})
 		case readmodel.TaskClaimed:
 			return w.task(c.Task, func() error {
 				return q.ClaimTask(ctx, sqlcgen.ClaimTaskParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
-					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, LeadUserID: &c.ClaimedBy,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: texts(c.AssigneeUserIDs), LeadUserID: &c.ClaimedBy,
 				})
 			})
 		case readmodel.TaskLeadFilled:
 			return w.task(c.Task, func() error {
 				return q.FillTaskLead(ctx, sqlcgen.FillTaskLeadParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
-					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, LeadUserID: &c.LeadUserID,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: texts(c.AssigneeUserIDs), LeadUserID: &c.LeadUserID,
 				})
 			})
 		case readmodel.TaskReassigned:
 			return w.task(c.Task, func() error {
 				return q.ReassignTask(ctx, sqlcgen.ReassignTaskParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
-					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, OldUserID: c.OldUserID, NewUserID: c.NewUserID,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: texts(c.AssigneeUserIDs), OldUserID: c.OldUserID, NewUserID: c.NewUserID,
 				})
 			})
 		case readmodel.TaskEnded:
 			return w.task(c.Task, func() error {
 				return q.EndTask(ctx, sqlcgen.EndTaskParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
-					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, EndedAt: &c.At, EndReason: &c.Reason,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: texts(c.AssigneeUserIDs), EndedAt: &c.At, EndReason: &c.Reason,
 				})
 			})
 		}
@@ -208,7 +218,7 @@ func (w writer) tenderDetails(c readmodel.TenderDetails) error {
 
 func (w writer) tenderDepartments(c readmodel.TenderDepartments) error {
 	return w.q.UpsertTenderDepartments(w.ctx, sqlcgen.UpsertTenderDepartmentsParams{
-		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, SharedDepartmentIds: c.SharedDepartmentIDs,
+		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, SharedDepartmentIds: texts(c.SharedDepartmentIDs),
 		Version: c.Version, Seq: c.Seq,
 	})
 }
@@ -242,7 +252,7 @@ func (w writer) deliverable(c readmodel.Deliverable) error {
 			return w.q.UpsertDeliverable(w.ctx, sqlcgen.UpsertDeliverableParams{
 				TenantID: w.tenant, Generation: w.generation, DeliverableID: c.DeliverableID, TenderID: c.TenderID, StageID: &c.StageID,
 				PackageID: c.PackageID, DeliverableKey: &c.DeliverableKey, OwningDepartmentID: &c.OwningDepartmentID,
-				ContributingDepartmentIds: c.ContributingDepartmentIDs, State: c.State, PrepareNodeKey: c.PrepareNodeKey,
+				ContributingDepartmentIds: texts(c.ContributingDepartmentIDs), State: c.State, PrepareNodeKey: c.PrepareNodeKey,
 				ReviewNodeKey: c.ReviewNodeKey, ApproveNodeKey: c.ApproveNodeKey, OwnerUserID: c.OwnerUserID, DueAt: c.DueAt,
 				RecordVersion: pgtype.Int8{Int64: c.RecordVersion, Valid: true}, OccurredAt: c.OccurredAt, Seq: c.Seq,
 			})

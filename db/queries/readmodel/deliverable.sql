@@ -5,7 +5,7 @@ INSERT INTO rm_deliverable (tenant_id, generation, deliverable_id, tender_id, st
                             owning_department_id, contributing_department_ids, state, prepare_node_key, review_node_key,
                             approve_node_key, owner_user_id, due_at, record_version, occurred_at, seq)
 VALUES (@tenant_id, @generation, @deliverable_id, @tender_id, @stage_id, @package_id, @deliverable_key,
-        @owning_department_id, @contributing_department_ids::uuid[], @state, @prepare_node_key, @review_node_key,
+        @owning_department_id, (@contributing_department_ids::text[])::uuid[], @state, @prepare_node_key, @review_node_key,
         @approve_node_key, @owner_user_id, @due_at, @record_version, @occurred_at, @seq)
 ON CONFLICT (tenant_id, generation, deliverable_id) DO UPDATE
 SET tender_id = EXCLUDED.tender_id,
