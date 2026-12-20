@@ -77,9 +77,67 @@ func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
 
 	families, err := reg.Gather()
 	require.NoError(t, err)
-	for _, f := range families {
+	index := map[string]int{}
+	for i, f := range families {
 		assert.Regexp(t, `^(tender_management_tender_reporting_[a-z_]+|platform_dependency_request_seconds)$`, f.GetName())
+		index[f.GetName()] = i
 	}
+
+	const p = "tender_management_tender_reporting_"
+	want := []struct {
+		name    string
+		kind    string
+		labels  []string
+		buckets []float64
+	}{
+		{p + "security_events_total", "COUNTER", []string{"event"}, nil},
+		{p + "catalog_code_missing_total", "COUNTER", []string{"code"}, nil},
+		{p + "events_dropped_total", "COUNTER", []string{"reason"}, nil},
+		{p + "rebuild_failures_total", "COUNTER", nil, nil},
+		{p + "event_apply_lag_seconds", "HISTOGRAM", []string{"stream"}, []float64{0.1, 0.5, 1, 5, 15, 30, 60, 120, 300, 900}},
+		{p + "rebuild_duration_seconds", "HISTOGRAM", nil, []float64{1, 5, 15, 30, 60, 120, 300, 600, 1800, 3600}},
+		{p + "oldest_seeding_age_seconds", "GAUGE", nil, nil},
+		{p + "job_last_success_timestamp_seconds", "GAUGE", nil, nil},
+		{p + "job_interval_seconds", "GAUGE", nil, nil},
+		{p + "job_stale_after_seconds", "GAUGE", nil, nil},
+		{p + "job_items_total", "COUNTER", []string{"result"}, nil},
+	}
+	constLabels := gincommon.MetricsConstLabels()
+	for _, w := range want {
+		i, ok := index[w.name]
+		require.True(t, ok, w.name)
+		f := families[i]
+		assert.Equal(t, w.kind, f.GetType().String(), w.name)
+		require.Len(t, f.GetMetric(), 1, w.name)
+		var labels []string
+		for _, l := range f.GetMetric()[0].GetLabel() {
+			if _, isConst := constLabels[l.GetName()]; !isConst {
+				labels = append(labels, l.GetName())
+			}
+		}
+		assert.ElementsMatch(t, w.labels, labels, w.name)
+		if w.buckets != nil {
+			var bounds []float64
+			for _, b := range f.GetMetric()[0].GetHistogram().GetBucket() {
+				bounds = append(bounds, b.GetUpperBound())
+			}
+			assert.Equal(t, w.buckets, bounds, w.name)
+		}
+	}
+
+	lag := families[index[p+"event_apply_lag_seconds"]].GetMetric()[0]
+	var stream string
+	for _, l := range lag.GetLabel() {
+		if l.GetName() == "stream" {
+			stream = l.GetValue()
+		}
+	}
+	assert.Equal(t, "tender", stream)
+	assert.InDelta(t, 3, lag.GetHistogram().GetSampleSum(), 0, "the lag is observed in seconds")
+	assert.EqualValues(t, 1, lag.GetHistogram().GetSampleCount())
+	rebuild := families[index[p+"rebuild_duration_seconds"]].GetMetric()[0].GetHistogram()
+	assert.InDelta(t, 90, rebuild.GetSampleSum(), 0, "the rebuild duration is observed in seconds")
+	assert.EqualValues(t, 1, rebuild.GetSampleCount())
 }
 
 func TestFailedJobRunLeavesTheLastSuccessUnset(t *testing.T) {

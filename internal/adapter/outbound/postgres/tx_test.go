@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
@@ -76,4 +77,10 @@ func TestWithTenantSetsTheSettingOnce(t *testing.T) {
 	other := uuid.New()
 	g, _ = pgcommon.GUCSetFromContext(WithTenant(ctx, other))
 	assert.Equal(t, other.String(), g.TenantID)
+}
+
+func TestTheDeadlockRetryIsFiveAttemptsWaitingTenMillisecondsDoublingToTwoHundredWithJitter(t *testing.T) {
+	assert.Equal(t, pgcommon.RetryOptions{
+		MaxAttempts: 5, InitialWait: 10 * time.Millisecond, MaxWait: 200 * time.Millisecond, Multiplier: 2, JitterFraction: 0.25,
+	}, retry)
 }

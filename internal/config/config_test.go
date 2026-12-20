@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -28,8 +29,15 @@ func TestLoadAPIAppliesTheDefaultsOfLLD81(t *testing.T) {
 	cfg, err := Load(API, MapSource(apiEnv()))
 
 	require.NoError(t, err)
+	assert.Equal(t, "tender-reporting", cfg.Process.ServiceName)
+	assert.Equal(t, "tender_management", cfg.Process.ObservabilityDomain)
+	assert.Equal(t, "info", cfg.Process.LogLevel)
 	assert.Equal(t, 8080, cfg.Process.HTTPPort)
 	assert.Equal(t, 9090, cfg.Process.MetricsPort)
+	assert.Equal(t, int32(20), cfg.Database.MaxConns)
+	assert.Equal(t, int32(10), cfg.Database.WorkerMaxConns)
+	assert.Equal(t, 2*time.Second, cfg.Database.LockTimeout)
+	assert.Equal(t, time.Second, cfg.Peers["CATALOG"].Timeout)
 	assert.Equal(t, 25*time.Second, cfg.Process.ShutdownGrace)
 	assert.Equal(t, 120, cfg.Rebuild.LeaseSeconds)
 	assert.Equal(t, 10*time.Second, cfg.Rebuild.Poll)
@@ -84,6 +92,27 @@ func TestLoadJobsNeedsOnlyTheWorkerDatabaseAndTelemetry(t *testing.T) {
 	assert.Equal(t, "http://push", cfg.Process.PushgatewayURL)
 }
 
+func TestLoadJobsLeavesThePushgatewayAndTheIntervalsUnsetAndNamesWhatIsMissing(t *testing.T) {
+	cfg, err := Load(Jobs, MapSource(map[string]string{
+		"APP_ENV": "prod", "OTEL_EXPORTER_OTLP_ENDPOINT": "otel:4317", "WORKER_DATABASE_URL_FILE": "/secrets/worker",
+	}))
+
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Process.PushgatewayURL)
+	assert.Zero(t, cfg.Process.JobInterval)
+	assert.Zero(t, cfg.Process.JobStaleAfter)
+
+	_, err = Load(Jobs, MapSource(map[string]string{}))
+
+	require.ErrorIs(t, err, ErrInvalid)
+	for _, name := range []string{"APP_ENV", "OTEL_EXPORTER_OTLP_ENDPOINT", "WORKER_DATABASE_URL_FILE"} {
+		assert.ErrorContains(t, err, name)
+	}
+	for _, name := range []string{"PROMETHEUS_PUSHGATEWAY_URL", "JOB_INTERVAL_SECONDS", "JOB_STALE_AFTER_SECONDS", "DATABASE_URL_FILE,"} {
+		assert.NotContains(t, err.Error(), name, "optional for jobs")
+	}
+}
+
 func TestLoadMigrateNeedsOnlyTheMigrationURLAndTheEnvironment(t *testing.T) {
 	cfg, err := Load(Migrate, MapSource(map[string]string{"APP_ENV": "staging", "MIGRATION_DATABASE_URL_FILE": "/secrets/migrate"}))
 
@@ -108,20 +137,104 @@ func TestLoadNamesEveryMissingVariableOfTheWorkload(t *testing.T) {
 }
 
 func TestLoadRefusesInvalidValues(t *testing.T) {
-	cases := map[string]string{
-		"APP_ENV": "moon", "LOG_LEVEL": "loud", "HTTP_PORT": "70000", "METRICS_PORT": "x", "SHUTDOWN_GRACE": "0",
-		"REBUILD_LEASE_SECONDS": "-1", "REBUILD_POLL_SECONDS": "0", "REBUILD_ENGINE_PAGE_TIMEOUT": "0s", "PG_STATEMENT_TIMEOUT": "0s", "PG_LOCK_TIMEOUT": "abc",
-		"DB_MAX_CONNS": "0", "PG_BOUNCER_MODE": "maybe", "OTEL_TRACES_SAMPLER_ARG": "2", "TENDER_ACL_TIMEOUT": "-1s",
+	cases := []struct{ name, value string }{
+		{"APP_ENV", "moon"}, {"LOG_LEVEL", "loud"}, {"HTTP_PORT", "70000"}, {"HTTP_PORT", "65536"}, {"HTTP_PORT", "-1"}, {"HTTP_PORT", "x"},
+		{"METRICS_PORT", "x"}, {"METRICS_PORT", "65536"}, {"METRICS_PORT", "-1"}, {"SHUTDOWN_GRACE", "0"},
+		{"REBUILD_LEASE_SECONDS", "-1"}, {"REBUILD_POLL_SECONDS", "0"}, {"REBUILD_ENGINE_PAGE_TIMEOUT", "0s"}, {"PG_STATEMENT_TIMEOUT", "0s"},
+		{"PG_LOCK_TIMEOUT", "abc"}, {"PG_BOUNCER_MODE", "maybe"}, {"TENDER_ACL_TIMEOUT", "-1s"},
+		{"DB_MAX_CONNS", "0"}, {"DB_MAX_CONNS", "-1"}, {"DB_MAX_CONNS", "2147483648"}, {"DB_MAX_CONNS", "many"},
+		{"WORKER_DB_MAX_CONNS", "0"}, {"WORKER_DB_MAX_CONNS", "2147483648"}, {"WORKER_DB_MAX_CONNS", "many"},
+		{"OTEL_TRACES_SAMPLER_ARG", "2"}, {"OTEL_TRACES_SAMPLER_ARG", "1.0001"}, {"OTEL_TRACES_SAMPLER_ARG", "-0.1"},
+		{"OTEL_TRACES_SAMPLER_ARG", "NaN"}, {"OTEL_TRACES_SAMPLER_ARG", "Inf"}, {"OTEL_TRACES_SAMPLER_ARG", "-Inf"}, {"OTEL_TRACES_SAMPLER_ARG", "half"},
 	}
-	for name, value := range cases {
-		env := apiEnv()
-		env[name] = value
+	for _, tc := range cases {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			env := apiEnv()
+			env[tc.name] = tc.value
 
-		_, err := Load(API, MapSource(env))
+			_, err := Load(API, MapSource(env))
 
-		require.ErrorIs(t, err, ErrInvalid, name)
-		assert.ErrorContains(t, err, name)
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.ErrorContains(t, err, tc.name)
+			if strings.HasSuffix(tc.name, "DB_MAX_CONNS") && (tc.value == "0" || tc.value == "2147483648") {
+				assert.ErrorContains(t, err, "from 1 to 2147483647")
+			}
+		})
 	}
+}
+
+func TestLoadAcceptsTheBoundariesOfPortsPoolSizesAndTheSampleRatio(t *testing.T) {
+	cases := []struct {
+		name  string
+		set   map[string]string
+		check func(t *testing.T, cfg *Config)
+	}{
+		{"lowest ports", map[string]string{"HTTP_PORT": "1", "METRICS_PORT": "1"}, func(t *testing.T, c *Config) {
+			assert.Equal(t, 1, c.Process.HTTPPort)
+			assert.Equal(t, 1, c.Process.MetricsPort)
+		}},
+		{"highest ports", map[string]string{"HTTP_PORT": "65535", "METRICS_PORT": "65535"}, func(t *testing.T, c *Config) {
+			assert.Equal(t, 65535, c.Process.HTTPPort)
+			assert.Equal(t, 65535, c.Process.MetricsPort)
+		}},
+		{"smallest pools", map[string]string{"DB_MAX_CONNS": "1", "WORKER_DB_MAX_CONNS": "1"}, func(t *testing.T, c *Config) {
+			assert.Equal(t, int32(1), c.Database.MaxConns)
+			assert.Equal(t, int32(1), c.Database.WorkerMaxConns)
+		}},
+		{"largest pools", map[string]string{"DB_MAX_CONNS": "2147483647", "WORKER_DB_MAX_CONNS": "2147483647"}, func(t *testing.T, c *Config) {
+			assert.Equal(t, int32(2147483647), c.Database.MaxConns)
+			assert.Equal(t, int32(2147483647), c.Database.WorkerMaxConns)
+		}},
+		{"sample ratio 0", map[string]string{"OTEL_TRACES_SAMPLER_ARG": "0"}, func(t *testing.T, c *Config) { assert.Zero(t, c.Process.TraceSampleRatio) }},
+		{"sample ratio 1", map[string]string{"OTEL_TRACES_SAMPLER_ARG": "1"}, func(t *testing.T, c *Config) { assert.Equal(t, 1.0, c.Process.TraceSampleRatio) }},
+		{"sample ratio 0.25 in prod", map[string]string{"APP_ENV": "prod", "OTEL_TRACES_SAMPLER_ARG": "0.25"}, func(t *testing.T, c *Config) {
+			assert.Equal(t, 0.25, c.Process.TraceSampleRatio)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := apiEnv()
+			for k, v := range tc.set {
+				env[k] = v
+			}
+
+			cfg, err := Load(API, MapSource(env))
+
+			require.NoError(t, err)
+			tc.check(t, cfg)
+		})
+	}
+}
+
+func TestLoadSamplesEveryTraceOnlyInLocalAndDevelopment(t *testing.T) {
+	cases := map[string]float64{EnvLocal: 1.0, EnvDev: 1.0, EnvStaging: 0.1, EnvProd: 0.1}
+	for appEnv, want := range cases {
+		t.Run(appEnv, func(t *testing.T) {
+			env := apiEnv()
+			env["APP_ENV"] = appEnv
+
+			cfg, err := Load(API, MapSource(env))
+
+			require.NoError(t, err)
+			assert.Equal(t, want, cfg.Process.TraceSampleRatio)
+			assert.Equal(t, appEnv == EnvLocal || appEnv == EnvDev, cfg.Process.IsDev())
+		})
+	}
+}
+
+func TestLoadReadsEachPeerTimeoutOverride(t *testing.T) {
+	env := workerEnv()
+	env["CATALOG_BASE_URL"], env["TENDER_ACL_BASE_URL"] = "http://catalog", "http://acl"
+	env["TENDER_TIMEOUT"], env["ENGINE_TIMEOUT"] = "7s", "3s"
+	env["TENDER_ACL_TIMEOUT"], env["CATALOG_TIMEOUT"] = "400ms", "1500ms"
+
+	cfg, err := Load(Worker, MapSource(env))
+
+	require.NoError(t, err)
+	assert.Equal(t, 7*time.Second, cfg.Peers["TENDER"].Timeout)
+	assert.Equal(t, 3*time.Second, cfg.Peers["ENGINE"].Timeout)
+	assert.Equal(t, 400*time.Millisecond, cfg.Peers["TENDER_ACL"].Timeout)
+	assert.Equal(t, 1500*time.Millisecond, cfg.Peers["CATALOG"].Timeout)
 }
 
 func TestLoadAllowsPortZeroSoTheOperatingSystemPicksOne(t *testing.T) {

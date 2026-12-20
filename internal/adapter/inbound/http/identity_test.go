@@ -137,36 +137,62 @@ func TestUserIdentityTakesAnEmptyRolesHeaderAsNoRoles(t *testing.T) {
 
 func TestUserIdentityRefusesRepeatedAndOversizedHeaders(t *testing.T) {
 	tenant := uuid.New()
-	var seen identity.Identity
-
-	req := httptest.NewRequest("GET", "/t/"+tenant.String(), nil)
-	for k, v := range gatewayHeaders(tenant) {
-		req.Header.Set(k, v)
+	cases := []struct {
+		name   string
+		mutate func(h map[string]string)
+		repeat string // a header sent a second time
+		want   int
+	}{
+		{name: "two x-tenant-id values", repeat: headerTenantID, want: http.StatusUnauthorized},
+		{name: "two x-user-id values", repeat: headerUserID, want: http.StatusUnauthorized},
+		{name: "two x-tenant-roles values", repeat: headerTenantRoles, want: http.StatusUnauthorized},
+		{name: "roles of 4096 bytes", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r", maxRolesBytes) }, want: http.StatusNoContent},
+		{name: "roles of 4097 bytes", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r", maxRolesBytes+1) }, want: http.StatusUnauthorized},
+		{name: "roles with 63 commas", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r,", maxRoles-1) + "r" }, want: http.StatusNoContent},
+		{name: "roles with 64 commas", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r,", maxRoles) + "r" }, want: http.StatusUnauthorized},
+		{name: "departments of 16384 bytes", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d", maxDepartmentBytes) }, want: http.StatusNoContent},
+		{name: "departments of 16385 bytes", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d", maxDepartmentBytes+1) }, want: http.StatusUnauthorized},
+		{name: "departments with 199 commas", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d,", maxDepartments-1) + "d" }, want: http.StatusNoContent},
+		{name: "departments with 200 commas", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d,", maxDepartments) + "d" }, want: http.StatusUnauthorized},
 	}
-	req.Header.Add(headerTenantID, uuid.NewString())
-	w := httptest.NewRecorder()
-	identityEngine(t, &seen, UserIdentity()).ServeHTTP(w, req)
-	assert.Equal(t, http.StatusUnauthorized, w.Code, "two x-tenant-id values")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen identity.Identity
+			req := httptest.NewRequest("GET", "/t/"+tenant.String(), nil)
+			h := gatewayHeaders(tenant)
+			if tc.mutate != nil {
+				tc.mutate(h)
+			}
+			for k, v := range h {
+				req.Header.Set(k, v)
+			}
+			if tc.repeat != "" {
+				req.Header.Add(tc.repeat, h[tc.repeat])
+			}
+			w := httptest.NewRecorder()
 
-	h := gatewayHeaders(tenant)
-	h[headerTenantRoles] = strings.Repeat("r,", maxRoles+1)
-	assert.Equal(t, http.StatusUnauthorized, send(identityEngine(t, &seen, UserIdentity()), "GET", "/t/"+tenant.String(), h).Code)
+			identityEngine(t, &seen, UserIdentity()).ServeHTTP(w, req)
 
-	h = gatewayHeaders(tenant)
-	h[headerDepartments] = strings.Repeat("d,", maxDepartments+1)
-	assert.Equal(t, http.StatusUnauthorized, send(identityEngine(t, &seen, UserIdentity()), "GET", "/t/"+tenant.String(), h).Code)
+			assert.Equal(t, tc.want, w.Code)
+			if tc.want == http.StatusUnauthorized {
+				assert.Contains(t, w.Body.String(), `"errorCode":"IDENTITY_MISSING"`)
+			}
+		})
+	}
 }
 
 func TestSystemIdentityAdmitsTheListedCallerAndMarksTheIdentitySystem(t *testing.T) {
 	var seen identity.Identity
 	tenant := uuid.New()
-	r := identityEngine(t, &seen, SystemIdentity("tender-app/tender-departure"), PathTenant("tenant_id", nil))
+	log := &recordingLog{}
+	r := identityEngine(t, &seen, SystemIdentity("tender-app/tender-departure"), PathTenant("tenant_id", log))
 
 	w := send(r, "GET", "/t/"+tenant.String(), meshHeaders(tenant))
 
 	require.Equal(t, http.StatusNoContent, w.Code)
 	assert.True(t, seen.System)
 	assert.Equal(t, tenant, seen.TenantID)
+	assert.Empty(t, log.warns, "a matching path tenant logs nothing")
 }
 
 func TestSystemIdentityRefusesAnotherCallerWith403CallerNotAdmitted(t *testing.T) {
@@ -204,15 +230,57 @@ func TestSystemIdentityRefusesARequestWithoutTheSystemUserWith403RoleInsufficien
 
 func TestSystemIdentityRefusesMissingHeadersWith401(t *testing.T) {
 	tenant := uuid.New()
-	for _, drop := range []string{headerTenantID, headerUserID, headerTenantRoles} {
-		var seen identity.Identity
-		h := meshHeaders(tenant)
-		delete(h, drop)
-
-		w := send(identityEngine(t, &seen, SystemIdentity("tender-app/tender-departure")), "GET", "/t/"+tenant.String(), h)
-
-		assert.Equal(t, http.StatusUnauthorized, w.Code, drop)
+	cases := []struct {
+		name   string
+		mutate func(h map[string]string)
+		repeat string
+	}{
+		{name: "no x-tenant-id", mutate: func(h map[string]string) { delete(h, headerTenantID) }},
+		{name: "invalid x-tenant-id", mutate: func(h map[string]string) { h[headerTenantID] = "not-a-uuid" }},
+		{name: "no x-user-id", mutate: func(h map[string]string) { delete(h, headerUserID) }},
+		{name: "no x-tenant-roles", mutate: func(h map[string]string) { delete(h, headerTenantRoles) }},
+		{name: "two x-user-id values", repeat: headerUserID},
+		{name: "two x-tenant-roles values", repeat: headerTenantRoles},
+		{name: "two x-tenant-id values", repeat: headerTenantID},
+		{name: "roles over 4096 bytes", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r", maxRolesBytes+1) }},
+		{name: "roles with 64 commas", mutate: func(h map[string]string) { h[headerTenantRoles] = strings.Repeat("r,", maxRoles) + "r" }},
+		{name: "departments over 16 KiB", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d", maxDepartmentBytes+1) }},
+		{name: "departments with 200 commas", mutate: func(h map[string]string) { h[headerDepartments] = strings.Repeat("d,", maxDepartments) + "d" }},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen identity.Identity
+			h := meshHeaders(tenant)
+			if tc.mutate != nil {
+				tc.mutate(h)
+			}
+			req := httptest.NewRequest("GET", "/t/"+tenant.String(), nil)
+			for k, v := range h {
+				req.Header.Set(k, v)
+			}
+			if tc.repeat != "" {
+				req.Header.Add(tc.repeat, h[tc.repeat])
+			}
+			w := httptest.NewRecorder()
+
+			identityEngine(t, &seen, SystemIdentity("tender-app/tender-departure")).ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusUnauthorized, w.Code)
+			assert.Contains(t, w.Body.String(), `"errorCode":"IDENTITY_MISSING"`)
+		})
+	}
+}
+
+func TestSystemIdentityChecksTheHeadersBeforeTheCaller(t *testing.T) {
+	var seen identity.Identity
+	tenant := uuid.New()
+	h := meshHeaders(tenant)
+	h[headerClientCert] = "URI=spiffe://ops/operator"
+	delete(h, headerTenantRoles)
+
+	w := send(identityEngine(t, &seen, SystemIdentity("tender-app/tender-departure")), "GET", "/t/"+tenant.String(), h)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "an unadmitted caller with missing headers gets 401, not 403")
 }
 
 func TestPathTenantRefusesADifferentOrMalformedPathTenantWith403(t *testing.T) {
@@ -244,6 +312,7 @@ func TestCallerAdmittedReadsTheNearestHopOnly(t *testing.T) {
 	assert.True(t, callerAdmitted(`URI=spiffe://other/x, By=a;URI="spiffe://tender-app/tender-departure"`, admitted))
 	assert.False(t, callerAdmitted(`URI=spiffe://tender-app/tender-departure, URI=spiffe://other/x`, admitted), "an earlier hop is not the caller")
 	assert.True(t, callerAdmitted(`Subject="CN=a,O=b";URI=spiffe://tender-app/tender-departure`, admitted), "a quoted value may hold , ; =")
+	assert.True(t, callerAdmitted(`By=a;uri=spiffe://tender-app/tender-departure`, admitted), "the URI key is matched whatever its case")
 	assert.False(t, callerAdmitted(`Subject="CN=a\"`+`;URI=spiffe://tender-app/tender-departure"`, admitted))
 }
 

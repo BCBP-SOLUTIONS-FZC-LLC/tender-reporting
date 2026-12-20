@@ -4,6 +4,8 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,16 +42,98 @@ func TestExecUsesTheTransactionOfTheContextAndOtherwiseAPooledConnection(t *test
 	assert.True(t, inTx)
 }
 
-func TestExecAnswers503WhenTheStatementIsCancelled(t *testing.T) {
-	// Outside a transaction the pool applies no statement timeout, so the statement sets its own.
-	err := postgres.Exec(context.Background(), appPool(t), func(conn postgres.DBTX) error {
-		_, err := conn.Exec(context.Background(), `SET statement_timeout = '50ms'; SELECT pg_sleep(30)`)
-		return err
+func TestRunInTxRunsInOneTransactionOfTheContextTenantAndRollsBackOnError(t *testing.T) {
+	ctx := context.Background()
+	tenant := newID()
+	table := "tx_probe_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	adm := admin(t)
+	_, err := adm.Exec(ctx, `CREATE TABLE `+table+` (n int); GRANT ALL ON `+table+` TO `+postgres.RoleApp)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = admin(t).Exec(context.Background(), `DROP TABLE IF EXISTS `+table) })
+	tx := postgres.NewTransactor(appPool(t), port.NopMetrics{})
+	boom := errors.New("boom")
+
+	err = tx.RunInTx(postgres.WithTenant(ctx, tenant), func(ctx context.Context) error {
+		db, ok := postgres.TxFrom(ctx)
+		require.True(t, ok, "the function sees the transaction through its context")
+		var seen string
+		require.NoError(t, db.QueryRow(ctx, `SELECT current_setting('app.tenant_id')`).Scan(&seen))
+		assert.Equal(t, tenant.String(), seen, "the transaction is the tenant's")
+		_, err := db.Exec(ctx, `INSERT INTO `+table+` VALUES (1)`)
+		require.NoError(t, err)
+		return boom
 	})
 
-	coded, ok := errcode.As(err)
-	require.True(t, ok, "%v", err)
-	assert.Equal(t, errcode.ServiceUnavailable, coded.Code)
+	require.ErrorIs(t, err, boom)
+	var rows int
+	require.NoError(t, adm.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&rows))
+	assert.Zero(t, rows, "an error rolls the transaction back")
+
+	require.NoError(t, tx.RunInTx(postgres.WithTenant(ctx, tenant), func(ctx context.Context) error {
+		db, _ := postgres.TxFrom(ctx)
+		_, err := db.Exec(ctx, `INSERT INTO `+table+` VALUES (2)`)
+		return err
+	}))
+	require.NoError(t, adm.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&rows))
+	assert.Equal(t, 1, rows, "a nil return commits")
+}
+
+func TestExecAnswers503WhenTheStatementIsCancelled(t *testing.T) {
+	lockKey := int64(uuid.New().ID())
+	holder := begin(t, postgres.RoleApp, uuid.Nil)
+	exec(t, holder, `SELECT pg_advisory_xact_lock($1)`, lockKey)
+	coded := errcode.New(errcode.ValidationFailed, "")
+	cases := []struct {
+		name string
+		fn   func(conn postgres.DBTX) error
+		want errcode.Code
+	}{
+		{
+			// Outside a transaction the pool applies no statement timeout, so the statement sets its own.
+			name: "cancelled statement",
+			fn: func(conn postgres.DBTX) error {
+				_, err := conn.Exec(context.Background(), `SET statement_timeout = '50ms'; SELECT pg_sleep(30)`)
+				return err
+			},
+			want: errcode.ServiceUnavailable,
+		},
+		{
+			name: "lock timeout against a lock another connection holds",
+			fn: func(conn postgres.DBTX) error {
+				if _, err := conn.Exec(context.Background(), `SET lock_timeout = '50ms'`); err != nil {
+					return err
+				}
+				_, err := conn.Exec(context.Background(), `SELECT pg_advisory_lock($1)`, lockKey)
+				return err
+			},
+			want: errcode.ServiceUnavailable,
+		},
+		{
+			name: "deadlock",
+			fn:   func(postgres.DBTX) error { return &pgconn.PgError{Code: "40P01", Message: "deadlock detected"} },
+			want: errcode.ServiceUnavailable,
+		},
+		{
+			name: "database shutting down",
+			fn:   func(postgres.DBTX) error { return &pgconn.PgError{Code: "57P01", Message: "terminating connection"} },
+			want: errcode.ServiceUnavailable,
+		},
+		{
+			name: "an error that already has a code",
+			fn:   func(postgres.DBTX) error { return coded },
+			want: errcode.ValidationFailed,
+		},
+	}
+	pool := appPool(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := postgres.Exec(context.Background(), pool, tc.fn)
+
+			got, ok := errcode.As(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.want, got.Code)
+		})
+	}
 }
 
 func TestExecPassesAnOrdinaryErrorThrough(t *testing.T) {

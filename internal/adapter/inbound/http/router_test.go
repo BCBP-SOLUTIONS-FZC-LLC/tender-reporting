@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/domain/identity"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
 )
 
@@ -141,7 +142,60 @@ func TestUnknownRouteAndMethodAreProblems(t *testing.T) {
 	r := workloadRouter(t, &fakeWorkload{})
 
 	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/nowhere", nil).Code)
+	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/api/v1/nowhere", nil).Code, "no identity is asked of an unknown path")
 	assert.Equal(t, http.StatusMethodNotAllowed, send(r, "DELETE", "/api/v1/workload", gatewayHeaders(uuid.New())).Code)
+	assert.Equal(t, http.StatusMethodNotAllowed, send(r, "DELETE", "/api/v1/workload", nil).Code, "no identity is asked before the method is refused")
+}
+
+func TestARouterWithNoMetricsSinkStillRefusesASecurityEvent(t *testing.T) {
+	r, err := NewRouter(Config{
+		Gin: testGin, AppEnv: "dev", RequestDeadline: 30 * time.Second, DB: okPing(), Callers: testCallers,
+		Routes: BuiltRoutes(Services{Callers: testCallers, Tenants: &fakeTenants{next: 1}}),
+	})
+	require.NoError(t, err)
+	tenant := uuid.New()
+	h := meshHeaders(tenant)
+	h[headerClientCert] = "URI=spiffe://ops/operator"
+
+	w := send(r, "DELETE", "/api/v1/internal/tenants/"+tenant.String()+"/read-model", h)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), `"errorCode":"CALLER_NOT_ADMITTED"`)
+}
+
+func TestTheProtectedChainRunsAfterTheIdentityAndBeforeTheHandler(t *testing.T) {
+	tenant := uuid.New()
+	type seen struct {
+		identity identity.Identity
+		platform bool
+	}
+	var user, mesh seen
+	record := func(into *seen) gin.HandlerFunc {
+		return func(c *gin.Context) {
+			_, into.platform = gincommon.RequestContext(c)
+			into.identity = Caller(c)
+			c.Status(http.StatusNoContent)
+		}
+	}
+	r, err := NewRouter(Config{
+		Gin: testGin, AppEnv: "dev", RequestDeadline: 30 * time.Second, DB: okPing(), Callers: testCallers,
+		Routes: Routes{
+			User:     []Route{{Method: "GET", Path: "/workload", Handlers: []gin.HandlerFunc{record(&user)}}},
+			Internal: []Route{{Method: "GET", Path: "/tenants/:tenant_id/rebuild", Callers: []string{"ops/operator"}, Handlers: []gin.HandlerFunc{record(&mesh)}}},
+		},
+	})
+	require.NoError(t, err)
+	h := meshHeaders(tenant)
+	h[headerClientCert] = "URI=spiffe://ops/operator"
+
+	require.Equal(t, http.StatusNoContent, send(r, "GET", "/api/v1/workload", gatewayHeaders(tenant)).Code)
+	require.Equal(t, http.StatusNoContent, send(r, "GET", "/api/v1/internal/tenants/"+tenant.String()+"/rebuild", h).Code)
+
+	assert.True(t, user.platform, "the platform's request context exists when the user handler runs")
+	assert.Equal(t, tenant, user.identity.TenantID)
+	assert.True(t, mesh.platform, "the platform's request context exists when the mesh handler runs")
+	assert.True(t, mesh.identity.System)
+	assert.Equal(t, tenant, mesh.identity.TenantID)
 }
 
 func TestNewRouterRefusesARouteOutsideTheSpec(t *testing.T) {

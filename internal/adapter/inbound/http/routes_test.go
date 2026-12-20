@@ -24,6 +24,14 @@ func TestJoinPath(t *testing.T) {
 	assert.Equal(t, "/a/b", joinPath("/a", "/b"))
 }
 
+func TestGroupPathOfAnythingButARouterGroupIsTheRelativePath(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+
+	assert.Equal(t, "/workload", groupPath(r, "/workload"), "an engine is not a RouterGroup")
+	assert.Equal(t, "/api/v1/workload", groupPath(r.Group("/api/v1"), "/workload"))
+}
+
 func TestJoinPutsRouteListsTogether(t *testing.T) {
 	a := Routes{User: []Route{{Path: "/a"}}}
 	b := Routes{User: []Route{{Path: "/b"}}, Internal: []Route{{Path: "/c"}}}

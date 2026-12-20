@@ -35,6 +35,18 @@ func TestFormatDepartmentsRoundTrips(t *testing.T) {
 	assert.Equal(t, in, ParseDepartments(FormatDepartments(in)))
 }
 
+func TestFormatDepartmentsWritesSortedEntriesSeparatedByCommas(t *testing.T) {
+	low := uuid.MustParse("00000000-0000-4000-8000-000000000001")
+	mid := uuid.MustParse("7fffffff-0000-4000-8000-000000000002")
+	high := uuid.MustParse("ffffffff-0000-4000-8000-000000000003")
+	in := map[uuid.UUID]Level{high: LevelApprover, low: LevelPreparator, mid: LevelReviewer}
+
+	got := FormatDepartments(in)
+
+	assert.Equal(t, low.String()+":preparator,"+mid.String()+":reviewer,"+high.String()+":approver", got)
+	assert.Empty(t, FormatDepartments(nil))
+}
+
 func TestLevelNamesAndParsing(t *testing.T) {
 	assert.Equal(t, "reviewer", LevelReviewer.String())
 	assert.Equal(t, "", LevelNone.String())

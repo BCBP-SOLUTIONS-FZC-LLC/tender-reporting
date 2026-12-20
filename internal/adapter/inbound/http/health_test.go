@@ -51,6 +51,38 @@ func TestReadyzReportsPeersAndNeverGatesOnThem(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"catalog":"ok"`)
 }
 
+func TestReadyzAsksEveryPeerOnceAndBesideTheDatabase(t *testing.T) {
+	// Each ping waits for the others to have started, so the test only finishes when all three run at the same time.
+	started := map[string]chan struct{}{"database": make(chan struct{}), "tender-service": make(chan struct{}), "catalog": make(chan struct{})}
+	calls := map[string]*atomic.Int32{"database": {}, "tender-service": {}, "catalog": {}}
+	ping := func(name string) Pinger {
+		return PingFunc(func(ctx context.Context) error {
+			calls[name].Add(1)
+			close(started[name])
+			for other, ch := range started {
+				if other == name {
+					continue
+				}
+				select {
+				case <-ch:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		})
+	}
+	info := []Dependency{{Name: "tender-service", Ping: ping("tender-service")}, {Name: "catalog", Ping: ping("catalog")}}
+
+	w := send(probeEngine(t, ping("database"), info, nil), "GET", "/readyz", nil)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"status":"ready","checks":{"database":"ok"},"info":{"tender-service":"ok","catalog":"ok"}}`, w.Body.String())
+	for name, n := range calls {
+		assert.EqualValues(t, 1, n.Load(), name)
+	}
+}
+
 func TestReadyzFailsWhileShuttingDown(t *testing.T) {
 	w := send(probeEngine(t, okPing(), nil, func() bool { return true }), "GET", "/readyz", nil)
 
@@ -151,10 +183,14 @@ func TestHealthzAnswersTheWorkloadsLiveness(t *testing.T) {
 	r.GET("/healthz", healthz(func() bool { return alive }))
 	r.GET("/plain", healthz(nil))
 
-	require.Equal(t, http.StatusOK, send(r, "GET", "/healthz", nil).Code)
-	assert.Equal(t, http.StatusOK, send(r, "GET", "/plain", nil).Code, "no liveness check means alive")
-	alive = false
 	w := send(r, "GET", "/healthz", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"status":"ok"}`, w.Body.String())
+	w = send(r, "GET", "/plain", nil)
+	assert.Equal(t, http.StatusOK, w.Code, "no liveness check means alive")
+	assert.JSONEq(t, `{"status":"ok"}`, w.Body.String())
+	alive = false
+	w = send(r, "GET", "/healthz", nil)
 
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.Contains(t, w.Body.String(), "stalled")
