@@ -638,7 +638,8 @@ components:
           description: Active Tenders plus On hold Tenders held from Active.
         suppressed:
           type: boolean
-          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+          description: True when the count is below 3, or when the Active group or the held-from-Active entry is
+            suppressed; the count is left out.
       additionalProperties: false
       description: The bid capacity in use, as the subscription limit counts it.
     CategoryEntry:
@@ -952,11 +953,12 @@ components:
         hours_total:
           type: string
           pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
-          description: Hours summed, two places.
+          description: Hours summed, two places. Left out when only 1 or 2 Tenders give hours.
         hours_average:
           type: string
           pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
-          description: Average hours per Tender, two places, rounded half-even.
+          description: Average hours per Tender, two places, rounded half-even. Left out when only 1 or 2 Tenders
+            give hours.
         amounts:
           type: array
           items:
