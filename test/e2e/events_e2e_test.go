@@ -135,6 +135,9 @@ func TestWorkerAppliesTenderAndEngineEventsFromItsQueuesAndDeadLettersAPoisonOne
 	_ = p.baseURL(t, "http")
 
 	tenant, tender, stage, task := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	// The first event requests a rebuild the fake peers never answer for this tenant; the request is removed so a later
+	// test's runner does not claim it first.
+	t.Cleanup(func() { forgetTenantState(t, tenant) })
 	now := time.Now().UTC().Add(-time.Minute)
 	q.send(t, "tender-reporting-q", tenant.String(), "TenderDetailsChanged", now, map[string]any{
 		"tender_id": tender, "chain_seq": 1, "restricted": false, "sector": "energy",
@@ -147,7 +150,7 @@ func TestWorkerAppliesTenderAndEngineEventsFromItsQueuesAndDeadLettersAPoisonOne
 
 	assert.True(t, eventually(t, `SELECT 1 FROM rm_tender WHERE tenant_id = $1 AND tender_id = $2 AND sector = 'energy'`, tenant, tender), "the Tender event applied")
 	assert.True(t, eventually(t, `SELECT 1 FROM rm_task WHERE tenant_id = $1 AND task_id = $2`, tenant, task), "the engine event applied")
-	assert.True(t, eventually(t, `SELECT 1 FROM tenant_state WHERE tenant_id = $1 AND rebuild_requested_at IS NOT NULL`, tenant), "the first event requested a rebuild")
+	assert.True(t, eventually(t, `SELECT 1 FROM tenant_state WHERE tenant_id = $1 AND (rebuild_requested_at IS NOT NULL OR rebuilding_generation IS NOT NULL)`, tenant), "the first event requested a rebuild, which the runner may already hold")
 	assert.Contains(t, q.receiveOne(t, "tender-reporting-q-dlq"), "TenderRestricted", "the poison event went to the dead-letter queue")
 	assert.Equal(t, 0, p.terminate(t), p.out.String())
 }
