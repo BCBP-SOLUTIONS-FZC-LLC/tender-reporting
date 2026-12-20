@@ -73,7 +73,7 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 		{Name: "http", HTTP: boot.NewServer(cfg.Process.HTTPPort, router)},
 		{Name: "metrics", HTTP: boot.NewServer(cfg.Process.MetricsPort, httpadapter.MetricsHandler())},
 	}
-	runs, err := consumers(cfg, pool, m, log)
+	runs, err := consumers(cfg, pool, m, log, beats.Beat)
 	if err != nil {
 		_ = pool.DrainAndClose(ctx)
 		flush()

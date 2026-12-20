@@ -29,9 +29,23 @@ type systemClock struct{}
 
 func (systemClock) Now() time.Time { return time.Now() }
 
+// pollObserver ticks the consumer's liveness on every receive, including an empty long poll, so an idle queue still shows
+// the consumer alive (LLD §8.1 item 1). A consumer blocked in a handler stops polling and so stops ticking.
+func pollObserver(beat func(string), name string) events.PollObserver {
+	return func(int, time.Time, error) { beat(name) }
+}
+
+// withHeartbeat registers the consumer for the liveness check when it starts, so one that never polls is caught too.
+func withHeartbeat(beat func(string), name string, start func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		beat(name)
+		return start(ctx)
+	}
+}
+
 // consumers builds the consumer of each queue with its dispatcher: the Tender Service's events on tender-reporting-q and
 // the engine's task events on wf-workflow-reporting-q, each under its own inbox consumer key (LLD §5.1, §3.9).
-func consumers(cfg *config.Config, pool *pgcommon.Pool, m port.Metrics, log port.Logger) ([]func(context.Context) error, error) {
+func consumers(cfg *config.Config, pool *pgcommon.Pool, m port.Metrics, log port.Logger, beat func(string)) ([]func(context.Context) error, error) {
 	inbox, err := postgres.NewInbox(pool, eventsadapter.ConsumerTender, eventsadapter.ConsumerWorkflow)
 	if err != nil {
 		return nil, err
@@ -59,12 +73,12 @@ func consumers(cfg *config.Config, pool *pgcommon.Pool, m port.Metrics, log port
 		}, d.Handle,
 			events.WithVisibilityTimeout(visibilityTimeout), events.WithMaxReceiveCount(maxReceiveCount),
 			events.WithDLQForwarding(dlq), events.WithQueueDepthMetrics(gaugeInterval),
-			events.WithConsumerCodec(events.GlueDecodeCodec{}),
+			events.WithConsumerCodec(events.GlueDecodeCodec{}), events.WithPollObserver(pollObserver(beat, q.consumer)),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("%s consumer: %w", q.consumer, err)
 		}
-		runs = append(runs, c.Start)
+		runs = append(runs, withHeartbeat(beat, q.consumer, c.Start))
 	}
 	return runs, nil
 }
