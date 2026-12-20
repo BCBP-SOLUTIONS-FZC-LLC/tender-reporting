@@ -445,7 +445,7 @@ components:
       schema:
         type: string
         format: date
-      description: Start of the period; required except for pipeline.
+      description: Start of the period; required on every report except pipeline, which takes neither from nor to.
     ToQuery:
       name: to
       in: query
@@ -453,7 +453,7 @@ components:
       schema:
         type: string
         format: date
-      description: End of the period; required except for pipeline.
+      description: End of the period; required on every report except pipeline, which takes neither from nor to.
     ByQuery:
       name: by
       in: query
@@ -466,7 +466,7 @@ components:
         - region
         - all
         default: all
-      description: Grouping for hit-rate, awarded-value and bid-cost.
+      description: Grouping for hit-rate, awarded-value and bid-cost; the other reports refuse it.
     BaseTotalQuery:
       name: base_total
       in: query
@@ -475,7 +475,7 @@ components:
         type: boolean
         default: false
       description: 'pipeline, awarded-value and bid-cost: also return each group''s total in the tenant''s base
-        currency.'
+        currency; the other reports refuse it.'
     DepartmentQuery:
       name: department_id
       in: query
