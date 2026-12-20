@@ -59,7 +59,7 @@ Every variable is read in `internal/config` and listed with a local value in `.e
 | Queues | `TENDER_QUEUE_URL`, `ENGINE_QUEUE_URL` |
 | Peers | `TENDER_BASE_URL`, `ENGINE_BASE_URL`, `TENDER_ACL_BASE_URL`, `CATALOG_BASE_URL` |
 | Mesh callers | `CALLER_GATEWAY`, `CALLER_OPERATOR`, `CALLER_METRICS_SCRAPER`, `CALLER_TENDER_DEPARTURE` |
-| Rebuild | `REBUILD_LEASE_SECONDS`, `REBUILD_POLL_SECONDS` |
+| Rebuild | `REBUILD_LEASE_SECONDS`, `REBUILD_POLL_SECONDS`, `REBUILD_ENGINE_PAGE_TIMEOUT` |
 | Process | `SHUTDOWN_GRACE` and the process, telemetry and port variables listed in `.env-example` |
 
 ## Local stack

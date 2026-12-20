@@ -33,6 +33,7 @@ func TestLoadAPIAppliesTheDefaultsOfLLD81(t *testing.T) {
 	assert.Equal(t, 25*time.Second, cfg.Process.ShutdownGrace)
 	assert.Equal(t, 120, cfg.Rebuild.LeaseSeconds)
 	assert.Equal(t, 10*time.Second, cfg.Rebuild.Poll)
+	assert.Equal(t, 5*time.Second, cfg.Rebuild.EnginePageTimeout)
 	assert.Equal(t, 5*time.Second, cfg.Database.StatementTimeout)
 	assert.Equal(t, 15*time.Second, cfg.Database.AnalyticsStatementTimeout)
 	assert.Equal(t, "tender-app/tender-departure", cfg.Callers.TenderDeparture)
@@ -52,6 +53,7 @@ func TestLoadWorkerReadsQueuesPeersAndTheRebuildSettings(t *testing.T) {
 	env := workerEnv()
 	env["REBUILD_LEASE_SECONDS"] = "60"
 	env["REBUILD_POLL_SECONDS"] = "3"
+	env["REBUILD_ENGINE_PAGE_TIMEOUT"] = "7s"
 	env["SHUTDOWN_GRACE"] = "30"
 
 	cfg, err := Load(Worker, MapSource(env))
@@ -59,6 +61,7 @@ func TestLoadWorkerReadsQueuesPeersAndTheRebuildSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 60, cfg.Rebuild.LeaseSeconds)
 	assert.Equal(t, 3*time.Second, cfg.Rebuild.Poll)
+	assert.Equal(t, 7*time.Second, cfg.Rebuild.EnginePageTimeout)
 	assert.Equal(t, 30*time.Second, cfg.Process.ShutdownGrace)
 	assert.Equal(t, "https://sqs/tender-reporting-q", cfg.Queues.TenderURL)
 	assert.Equal(t, "https://sqs/wf-workflow-reporting-q", cfg.Queues.EngineURL)
@@ -107,7 +110,7 @@ func TestLoadNamesEveryMissingVariableOfTheWorkload(t *testing.T) {
 func TestLoadRefusesInvalidValues(t *testing.T) {
 	cases := map[string]string{
 		"APP_ENV": "moon", "LOG_LEVEL": "loud", "HTTP_PORT": "70000", "METRICS_PORT": "x", "SHUTDOWN_GRACE": "0",
-		"REBUILD_LEASE_SECONDS": "-1", "REBUILD_POLL_SECONDS": "0", "PG_STATEMENT_TIMEOUT": "0s", "PG_LOCK_TIMEOUT": "abc",
+		"REBUILD_LEASE_SECONDS": "-1", "REBUILD_POLL_SECONDS": "0", "REBUILD_ENGINE_PAGE_TIMEOUT": "0s", "PG_STATEMENT_TIMEOUT": "0s", "PG_LOCK_TIMEOUT": "abc",
 		"DB_MAX_CONNS": "0", "PG_BOUNCER_MODE": "maybe", "OTEL_TRACES_SAMPLER_ARG": "2", "TENDER_ACL_TIMEOUT": "-1s",
 	}
 	for name, value := range cases {

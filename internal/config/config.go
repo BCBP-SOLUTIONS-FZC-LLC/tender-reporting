@@ -75,6 +75,9 @@ type Database struct {
 type Rebuild struct {
 	LeaseSeconds int
 	Poll         time.Duration
+	// EnginePageTimeout bounds one page of the engine's open-task read, which is 5 seconds where the workload view's
+	// task list takes 2 (LLD §7.3).
+	EnginePageTimeout time.Duration
 }
 
 // Queues are the two consumed SQS queues (LLD §8.1 `queues.*`).
@@ -174,6 +177,8 @@ func loadRebuild(r *reader) Rebuild {
 	return Rebuild{
 		LeaseSeconds: int(r.count("REBUILD_LEASE_SECONDS", 120)),
 		Poll:         time.Duration(r.count("REBUILD_POLL_SECONDS", 10)) * time.Second,
+
+		EnginePageTimeout: r.limit("REBUILD_ENGINE_PAGE_TIMEOUT", 5*time.Second),
 	}
 }
 
