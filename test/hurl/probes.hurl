@@ -1,6 +1,5 @@
 # The edges every deployment has before and beside the routes: the probes, the metrics port, a request that carries no
-# identity and a route nobody serves. {{no_identity_status}} is set by run.sh: 404 until the first user route is built,
-# 401 after.
+# identity and a route nobody serves. A route not built yet sits behind the identity check too, so it answers 401.
 
 # Liveness checks no dependency.
 GET {{base_url}}/healthz
@@ -14,8 +13,8 @@ HTTP 200
 [Asserts]
 jsonpath "$.status" == "ready"
 jsonpath "$.checks.database" == "ok"
-jsonpath "$.info.workflow-engine" == "ok"
-jsonpath "$.info.tender-acl" == "ok"
+jsonpath "$.info['workflow-engine']" == "ok"
+jsonpath "$.info['tender-acl']" == "ok"
 jsonpath "$.info.catalog" == "ok"
 
 # The metrics port serves the scrape.
@@ -28,7 +27,7 @@ body contains "go_gc_duration_seconds"
 GET {{base_url}}/api/v1/workload
 HTTP *
 [Asserts]
-status == {{no_identity_status}}
+status == 401
 header "Content-Type" startsWith "application/problem+json"
 jsonpath "$.errorCode" isString
 

@@ -4,8 +4,7 @@
 # 1. Writes build/hurl/vars.env: the stack's URLs, a fresh tenant and user per run, and the mesh identities of the
 #    callers. A request signs in at the moment it is sent (x-auth-time: {{newDate}}), so a run longer than any
 #    freshness limit stays fresh; only the stale and future sign-in times are fixed per run.
-#    no_identity_status is what a request with no identity gets today: 401 once the first user route is built, 404
-#    until then. The list of operations still to build is NotBuilt in internal/adapter/inbound/http/routes.go.
+#    The list of operations still to build is NotBuilt in internal/adapter/inbound/http/routes.go.
 # 2. Runs setup/*.hurl one by one, if the folder exists, and appends every capture to vars.env, as Hurl shares
 #    captures only within one file.
 # 3. Runs every other file under test/hurl in test mode, in parallel; each file owns its tenant. One JUnit report
@@ -18,7 +17,6 @@ OUT="${HURL_REPORT_DIR:-build/hurl}"
 JOBS="${HURL_JOBS:-4}"
 VARS="$OUT/vars.env"
 JUNIT="$OUT/junit.xml"
-ROUTES=internal/adapter/inbound/http/routes.go
 
 uuid() { uuidgen | tr '[:upper:]' '[:lower:]'; }
 
@@ -29,7 +27,6 @@ now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 stale=$(date -u -v-1d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)
 future=$(date -u -v+1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '1 hour' +%Y-%m-%dT%H:%M:%SZ)
 
-if sed -n '/^var NotBuilt/,/^}/p' "$ROUTES" | grep -q '"GET /api/v1/workload"'; then no_identity_status=404; else no_identity_status=401; fi
 
 cat > "$VARS" <<EOF
 base_url=${BLACKBOX_URL:-http://localhost:38080}
@@ -44,7 +41,6 @@ plain_user=$(uuid)
 event_time=$now
 stale_auth_time=$stale
 future_auth_time=$future
-no_identity_status=$no_identity_status
 xfcc_gateway=By=spiffe://cluster.local/ns/tender-app/sa/tender-reporting;URI=spiffe://cluster.local/ns/gateway/sa/envoy-gateway
 xfcc_operator=By=spiffe://cluster.local/ns/tender-app/sa/tender-reporting;URI=spiffe://cluster.local/ns/tender-app/sa/operator
 xfcc_tender_departure=By=spiffe://cluster.local/ns/tender-app/sa/tender-reporting;URI=spiffe://cluster.local/ns/tender-app/sa/tender-departure
