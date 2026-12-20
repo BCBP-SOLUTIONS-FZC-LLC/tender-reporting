@@ -108,7 +108,7 @@ func TestStartRebuildAnswers202WithTheNextGenerationAndPassesTheCutoff(t *testin
 	require.NotNil(t, f.cutoff)
 	assert.True(t, f.cutoff.Equal(time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)))
 
-	for _, body := range []string{"", "  ", "{}", `{"cutoff":null}`} {
+	for _, body := range []string{"", "  ", "{}"} {
 		f.cutoff = &time.Time{}
 		w = sendBody(r, "POST", path, body, headers)
 		assert.Equal(t, http.StatusAccepted, w.Code, body)
@@ -125,7 +125,7 @@ func TestStartRebuildRefusesABodyThatIsNotARebuildRequest(t *testing.T) {
 	tenant := uuid.New()
 	path := "/api/v1/internal/tenants/" + tenant.String() + "/rebuild"
 
-	for _, body := range []string{`{"cutoff":"yesterday"}`, `{"cutoff":"2026-12-01T10:00:00Z","extra":1}`, `[]`, `{"cutoff":"2026-12-01T10:00:00Z"} {}`, `nope`} {
+	for _, body := range []string{`{"cutoff":"yesterday"}`, `{"cutoff":null}`, `{"cutoff":5}`, `null`,`{"cutoff":"2026-12-01T10:00:00Z","extra":1}`, `[]`, `{"cutoff":"2026-12-01T10:00:00Z"} {}`, `nope`} {
 		w := sendBody(r, "POST", path, body, asCaller(tenant, "ops/operator"))
 
 		assert.Equal(t, http.StatusBadRequest, w.Code, body)

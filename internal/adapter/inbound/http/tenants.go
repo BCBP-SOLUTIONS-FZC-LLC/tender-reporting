@@ -47,8 +47,10 @@ func (h tenantHandlers) deleteReadModel(c *gin.Context) {
 	c.Writer.WriteHeaderNow()
 }
 
+// rebuildRequest holds the cutoff as raw JSON so that an explicit null, which the schema does not allow, is told from an
+// absent field.
 type rebuildRequest struct {
-	Cutoff *time.Time `json:"cutoff"`
+	Cutoff json.RawMessage `json:"cutoff"`
 }
 
 // readRebuildRequest reads the optional body: nothing, or one object with only a cutoff.
@@ -60,6 +62,9 @@ func readRebuildRequest(c *gin.Context) (*time.Time, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
 	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, errcode.New(errcode.ValidationFailed, "The body is not a rebuild request.")
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var in rebuildRequest
@@ -70,11 +75,16 @@ func readRebuildRequest(c *gin.Context) (*time.Time, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errcode.New(errcode.ValidationFailed, "The body is not one rebuild request.")
 	}
-	if in.Cutoff != nil {
-		utc := in.Cutoff.UTC()
-		return &utc, nil
+	if in.Cutoff == nil {
+		return nil, nil
 	}
-	return nil, nil
+	var cutoff time.Time
+	if err := json.Unmarshal(in.Cutoff, &cutoff); err != nil || string(in.Cutoff) == "null" {
+		return nil, errcode.New(errcode.ValidationFailed, "The cutoff is not a date-time.").
+			WithFields(errcode.FieldError{Field: "cutoff", Message: "a date-time"})
+	}
+	utc := cutoff.UTC()
+	return &utc, nil
 }
 
 func (h tenantHandlers) startRebuild(c *gin.Context) {

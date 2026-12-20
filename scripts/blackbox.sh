@@ -55,6 +55,7 @@ TENDER_ACL_BASE_URL=$wm/tender-acl
 CATALOG_BASE_URL=$wm/catalog
 CALLER_GATEWAY=cluster.local/ns/gateway/sa/envoy-gateway
 CALLER_OPERATOR=cluster.local/ns/tender-app/sa/operator
+CALLER_TENDER_DEPARTURE=cluster.local/ns/tender-app/sa/tender-departure
 CALLER_METRICS_SCRAPER=cluster.local/ns/monitoring/sa/prometheus
 EOF
 }
