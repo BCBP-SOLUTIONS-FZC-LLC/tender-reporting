@@ -7,7 +7,7 @@
 | Go | 1.27.5 (the `go` directive of `go.mod`) | Every build and test |
 | Docker | Recent, with Compose | `make docker-up`, the database and end-to-end tests, the blackbox stack, `make image` |
 | sqlc | 1.31.1 | `make sqlc`, `make sqlc-check` |
-| promtool | Prometheus 3.x | `make alerts-check` (once the chart exists) |
+| promtool, helm, kubeconform | Prometheus 3.x, Helm 3.16, kubeconform 0.6 | `make alerts-check` (the script installs helm and kubeconform with `go install` when they are missing) |
 | hurl, uv | Recent | `make hurl`, `make schemathesis` (Schemathesis runs through `uvx`) |
 | A token with read access to the organisation's private repositories | | The platform libraries ([README](README.md#private-module-access)) |
 
@@ -171,4 +171,4 @@ The [pull request template](.github/pull_request_template.md) holds the checklis
 - A release is a tag `vMAJOR.MINOR.PATCH` on `main`, chosen under [VERSIONING.md](VERSIONING.md).
 - Before tagging, move the `Unreleased` entries of `CHANGELOG.md` under a heading for the version. The release fails when the tag has no section.
 - The release workflow runs both validation workflows, then pushes, scans, signs and attests the image and creates the GitHub Release.
-- Deployment is a Helm chart in `deploy/helm/tender-reporting`, described in LLD §8. It is not built yet.
+- Deployment is a Helm chart in `deploy/helm/tender-reporting`, described in LLD §8. `make alerts-check` lints it, renders it for every environment and validates the manifests.

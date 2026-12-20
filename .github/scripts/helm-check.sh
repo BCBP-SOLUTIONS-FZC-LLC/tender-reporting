@@ -88,6 +88,14 @@ require "/api/v1/internal/tenants/{\*}/rebuild" "the operator's rebuild route in
 require "/api/v1/internal/tenants/{\*}/read-model" "the departure job's deletion route in the AuthorizationPolicy"
 require "ns/tender-app/sa/tender-departure" "the Tender departure principal"
 
+# Every runbook_url of the alert rules is a section of docs/runbooks.md (LLD §7.4 item 4).
+for anchor in $(grep -o 'runbooks.md#[a-z-]*' "${CHART_DIR}/files/tender_reporting_alerts.yaml" | cut -d'#' -f2 | sort -u); do
+  if ! grep -qi "^## ${anchor//-/ }\$" docs/runbooks.md; then
+    echo "::error file=docs/runbooks.md,title=runbook::no section answers the runbook_url anchor #${anchor}"
+    FAILED=1
+  fi
+done
+
 if [ "${FAILED}" -ne 0 ]; then
   echo "::error::Helm check failed"
   exit 1
