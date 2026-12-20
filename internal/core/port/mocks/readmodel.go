@@ -74,6 +74,21 @@ func (mr *MockReadModelMockRecorder) LockTenant(ctx, tenantID any) *gomock.Call 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockTenant", reflect.TypeOf((*MockReadModel)(nil).LockTenant), ctx, tenantID)
 }
 
+// Purge mocks base method.
+func (m *MockReadModel) Purge(ctx context.Context, tenantID uuid.UUID, everything bool, batch int) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Purge", ctx, tenantID, everything, batch)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Purge indicates an expected call of Purge.
+func (mr *MockReadModelMockRecorder) Purge(ctx, tenantID, everything, batch any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Purge", reflect.TypeOf((*MockReadModel)(nil).Purge), ctx, tenantID, everything, batch)
+}
+
 // RaiseLastApplied mocks base method.
 func (m *MockReadModel) RaiseLastApplied(ctx context.Context, tenantID uuid.UUID, at time.Time) error {
 	m.ctrl.T.Helper()

@@ -42,3 +42,12 @@ SET deliverable_id = (
   ORDER BY d.deliverable_id
   LIMIT 1)
 WHERE t.tenant_id = @tenant_id AND t.generation = @generation AND t.task_id = @task_id AND t.deliverable_id IS NULL;
+
+-- name: FillTaskLead :exec
+-- The engine's open-task read sets the lead of a task only when it has none, so a claim or reassignment event that
+-- arrived first stands (LLD §2.3 item 5).
+INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id)
+VALUES (@tenant_id, @generation, @task_id, @tender_id, @stage_id, @node_key, @department_id, @assignee_user_ids::uuid[], @lead_user_id)
+ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
+SET lead_user_id = COALESCE(rm_task.lead_user_id, EXCLUDED.lead_user_id)
+WHERE rm_task.ended_at IS NULL;

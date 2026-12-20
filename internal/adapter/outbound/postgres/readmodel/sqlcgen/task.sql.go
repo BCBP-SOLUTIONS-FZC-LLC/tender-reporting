@@ -123,6 +123,43 @@ func (q *Queries) EndTask(ctx context.Context, arg EndTaskParams) error {
 	return err
 }
 
+const fillTaskLead = `-- name: FillTaskLead :exec
+INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9)
+ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
+SET lead_user_id = COALESCE(rm_task.lead_user_id, EXCLUDED.lead_user_id)
+WHERE rm_task.ended_at IS NULL
+`
+
+type FillTaskLeadParams struct {
+	TenantID        uuid.UUID   `db:"tenant_id"`
+	Generation      int32       `db:"generation"`
+	TaskID          uuid.UUID   `db:"task_id"`
+	TenderID        uuid.UUID   `db:"tender_id"`
+	StageID         uuid.UUID   `db:"stage_id"`
+	NodeKey         string      `db:"node_key"`
+	DepartmentID    uuid.UUID   `db:"department_id"`
+	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
+	LeadUserID      *uuid.UUID  `db:"lead_user_id"`
+}
+
+// The engine's open-task read sets the lead of a task only when it has none, so a claim or reassignment event that
+// arrived first stands (LLD §2.3 item 5).
+func (q *Queries) FillTaskLead(ctx context.Context, arg FillTaskLeadParams) error {
+	_, err := q.db.Exec(ctx, fillTaskLead,
+		arg.TenantID,
+		arg.Generation,
+		arg.TaskID,
+		arg.TenderID,
+		arg.StageID,
+		arg.NodeKey,
+		arg.DepartmentID,
+		arg.AssigneeUserIds,
+		arg.LeadUserID,
+	)
+	return err
+}
+
 const mapTaskToDeliverable = `-- name: MapTaskToDeliverable :exec
 UPDATE rm_task t
 SET deliverable_id = (

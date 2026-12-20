@@ -76,6 +76,46 @@ func (s *Store) RaiseLastApplied(ctx context.Context, tenantID uuid.UUID, at tim
 	})
 }
 
+// Purge deletes up to batch rows of each table of the tenant (LLD §2.3 items 4.4 and 9).
+func (s *Store) Purge(ctx context.Context, tenantID uuid.UUID, everything bool, batch int) (bool, error) {
+	more := false
+	err := s.run(ctx, func(q *sqlcgen.Queries) error {
+		size := int32(batch) //nolint:gosec // a fixed batch size
+		purges := []func() (int64, error){
+			func() (int64, error) {
+				return q.PurgeTenders(ctx, sqlcgen.PurgeTendersParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeDeliverables(ctx, sqlcgen.PurgeDeliverablesParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeSections(ctx, sqlcgen.PurgeSectionsParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeRecords(ctx, sqlcgen.PurgeRecordsParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeOutcomes(ctx, sqlcgen.PurgeOutcomesParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeTasks(ctx, sqlcgen.PurgeTasksParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+			func() (int64, error) {
+				return q.PurgeExchangeRates(ctx, sqlcgen.PurgeExchangeRatesParams{TenantID: tenantID, Everything: everything, Batch: size})
+			},
+		}
+		for _, purge := range purges {
+			n, err := purge()
+			if err != nil {
+				return err
+			}
+			more = more || n >= int64(batch)
+		}
+		return nil
+	})
+	return more, err
+}
+
 // Apply writes one command to one generation. A command type the store does not know is a programming error.
 func (s *Store) Apply(ctx context.Context, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
 	return s.run(ctx, func(q *sqlcgen.Queries) error {
@@ -115,6 +155,13 @@ func (s *Store) Apply(ctx context.Context, tenantID uuid.UUID, generation int32,
 				return q.ClaimTask(ctx, sqlcgen.ClaimTaskParams{
 					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
 					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, LeadUserID: &c.ClaimedBy,
+				})
+			})
+		case readmodel.TaskLeadFilled:
+			return w.task(c.Task, func() error {
+				return q.FillTaskLead(ctx, sqlcgen.FillTaskLeadParams{
+					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, LeadUserID: &c.LeadUserID,
 				})
 			})
 		case readmodel.TaskReassigned:

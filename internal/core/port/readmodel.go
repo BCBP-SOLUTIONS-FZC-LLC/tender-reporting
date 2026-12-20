@@ -29,4 +29,8 @@ type ReadModel interface {
 	Apply(ctx context.Context, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error
 	// RaiseLastApplied raises last_applied_at to the envelope time when that is later (LLD §3.1).
 	RaiseLastApplied(ctx context.Context, tenantID uuid.UUID, at time.Time) error
+	// Purge deletes up to batch rows of each read-model table of the tenant: every row when everything is set, else the
+	// rows of a generation that is neither current nor rebuilding (LLD §2.3 items 4.4 and 9). more is true when a table
+	// gave a whole batch, so a repeat may find more.
+	Purge(ctx context.Context, tenantID uuid.UUID, everything bool, batch int) (more bool, err error)
 }

@@ -361,6 +361,128 @@ func TestEveryGenerationHoldsItsOwnRows(t *testing.T) {
 	assert.Equal(t, "won", rebuilding)
 }
 
+func TestOpenTaskReadFillsALeadOnlyWhereThereIsNone(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept, alice, bob := newID(), newID(), newID(), newID(), newID()
+	mk := func(id uuid.UUID) readmodel.Task {
+		return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{alice, bob}}
+	}
+
+	// No row yet: the read creates it with the lead. A claim event that arrived first stands over the read.
+	fresh, claimed, ended := newID(), newID(), newID()
+	r.apply(1, readmodel.TaskLeadFilled{Task: mk(fresh), LeadUserID: alice})
+	r.apply(1, readmodel.TaskClaimed{Task: mk(claimed), ClaimedBy: bob})
+	r.apply(1, readmodel.TaskLeadFilled{Task: mk(claimed), LeadUserID: alice})
+	r.apply(1, readmodel.TaskEnded{Task: mk(ended), Reason: readmodel.EndCompleted, At: t1})
+	r.apply(1, readmodel.TaskLeadFilled{Task: mk(ended), LeadUserID: alice})
+
+	assert.Equal(t, alice, *r.task(fresh).Lead)
+	assert.Equal(t, bob, *r.task(claimed).Lead, "the lead an event set stands")
+	assert.Nil(t, r.task(ended).Lead, "an ended task never changes again")
+}
+
+// purgeRig seeds one row per table in each of the generations 1 (current), 2 (rebuilding) and 3 (stale), and purges
+// through the stores the service uses.
+func (r *storeRig) seedGenerations(generations ...int32) {
+	r.t.Helper()
+	tender := newID()
+	for _, g := range generations {
+		r.apply(g,
+			readmodel.TenderState{TenderID: tender, Seq: 1, State: "active", StateChangedAt: t0},
+			readmodel.Deliverable{DeliverableID: newID(), TenderID: tender, StageID: newID(), OwningDepartmentID: newID(), ContributingDepartmentIDs: []uuid.UUID{}, State: "open", OccurredAt: t0, Seq: 1},
+			readmodel.Section{SectionID: newID(), TenderID: tender, DeliverableID: newID(), SectionState: "open", OccurredAt: t0, Seq: 1},
+			readmodel.Record{RecordID: newID(), RecordType: readmodel.RecordDecision, TenderID: tender, OccurredAt: t0, Seq: 1},
+			readmodel.Outcome{OutcomeID: newID(), TenderID: tender, FinalState: "won", ClosedOn: t0, RecordVersion: 1, Seq: 1},
+			readmodel.TaskCreated{Task: readmodel.Task{TaskID: newID(), TenderID: tender, StageID: newID(), NodeKey: "n", DepartmentID: newID(), AssigneeUserIDs: []uuid.UUID{}}},
+			readmodel.ExchangeRates{SettingsVersion: 1},
+		)
+	}
+}
+
+func (r *storeRig) rowsByGeneration() map[int32]int {
+	r.t.Helper()
+	rows, err := admin(r.t).Query(context.Background(), `SELECT generation, count(*) FROM (
+		SELECT generation FROM rm_tender WHERE tenant_id = $1 UNION ALL SELECT generation FROM rm_deliverable WHERE tenant_id = $1
+		UNION ALL SELECT generation FROM rm_section WHERE tenant_id = $1 UNION ALL SELECT generation FROM rm_record WHERE tenant_id = $1
+		UNION ALL SELECT generation FROM rm_outcome WHERE tenant_id = $1 UNION ALL SELECT generation FROM rm_task WHERE tenant_id = $1
+		UNION ALL SELECT generation FROM rm_exchange_rates WHERE tenant_id = $1) x GROUP BY generation ORDER BY generation`, r.tenant)
+	require.NoError(r.t, err)
+	defer rows.Close()
+	out := map[int32]int{}
+	for rows.Next() {
+		var g int32
+		var n int
+		require.NoError(r.t, rows.Scan(&g, &n))
+		out[g] = n
+	}
+	require.NoError(r.t, rows.Err())
+	return out
+}
+
+func (r *storeRig) setState(current int32, rebuilding *int32) {
+	r.t.Helper()
+	_, err := admin(r.t).Exec(context.Background(),
+		`INSERT INTO tenant_state (tenant_id, current_generation, rebuilding_generation, next_generation) VALUES ($1, $2, $3, 9)`, r.tenant, current, rebuilding)
+	require.NoError(r.t, err)
+}
+
+func (r *storeRig) purge(everything bool, batch int) bool {
+	r.t.Helper()
+	var more bool
+	require.NoError(r.t, r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+		var err error
+		more, err = r.store.Purge(ctx, r.tenant, everything, batch)
+		return err
+	}))
+	return more
+}
+
+func TestPurgeOfStaleGenerationsKeepsTheCurrentAndTheRebuildingOne(t *testing.T) {
+	r := newStoreRig(t)
+	rebuilding := int32(2)
+	r.setState(1, &rebuilding)
+	r.seedGenerations(1, 2, 3, 4)
+	require.Equal(t, map[int32]int{1: 7, 2: 7, 3: 7, 4: 7}, r.rowsByGeneration())
+
+	more := r.purge(false, 1000)
+
+	assert.False(t, more, "no table gave a whole batch")
+	assert.Equal(t, map[int32]int{1: 7, 2: 7}, r.rowsByGeneration())
+}
+
+func TestPurgeWorksInBatchesAndReportsThereIsMore(t *testing.T) {
+	r := newStoreRig(t)
+	r.setState(1, nil)
+	r.seedGenerations(1, 2, 3)
+
+	// Two stale generations hold two rows per table, so a batch of 1 leaves one stale row behind in each of the 7 tables.
+	stale := func() int {
+		rows := r.rowsByGeneration()
+		return rows[2] + rows[3]
+	}
+	require.Equal(t, 14, stale())
+	assert.True(t, r.purge(false, 1))
+	assert.Equal(t, 7, stale())
+	assert.True(t, r.purge(false, 1), "the last row of each table was a whole batch of 1")
+	assert.Equal(t, 0, stale())
+	assert.False(t, r.purge(false, 1), "no table gave a whole batch")
+	assert.Equal(t, 7, r.rowsByGeneration()[1])
+}
+
+func TestPurgeOfEverythingRemovesEveryGenerationOfTheTenantOnly(t *testing.T) {
+	r := newStoreRig(t)
+	other := newStoreRig(t)
+	r.setState(1, nil)
+	other.setState(1, nil)
+	r.seedGenerations(1, 2)
+	other.seedGenerations(1)
+
+	r.purge(true, 1000)
+
+	assert.Empty(t, r.rowsByGeneration())
+	assert.Equal(t, map[int32]int{1: 7}, other.rowsByGeneration())
+}
+
 func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
 	r := newStoreRig(t)
 
