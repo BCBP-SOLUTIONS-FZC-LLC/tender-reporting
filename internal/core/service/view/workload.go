@@ -38,7 +38,13 @@ func (s *Service) own(ctx context.Context, id identity.Identity, req view.Worklo
 	}); err != nil {
 		return view.WorkloadPage{}, err
 	}
-	tasks, cut, err := s.engineTasks(ctx, id)
+	budget, stop := context.WithTimeout(ctx, s.d.EngineBudget)
+	tasks, cut, err := s.engineTasks(budget, id)
+	spent := err != nil && budget.Err() != nil && ctx.Err() == nil
+	stop()
+	if spent {
+		return view.WorkloadPage{}, errcode.Wrap(errcode.WorkflowEngineUnavailable, "", err)
+	}
 	if err != nil {
 		return view.WorkloadPage{}, err
 	}

@@ -22,7 +22,13 @@ const seedingRetry = 30 * time.Second
 // reported as truncated (LLD §4.6).
 const maxEnginePages = 10
 
+// engineBudget bounds the engine reads of one request (LLD §4.6, §7.3).
+const engineBudget = 10 * time.Second
+
 type Deps struct {
+	// EngineBudget overrides the overall budget of the engine reads of one request; zero means 10 seconds.
+	EngineBudget time.Duration
+
 	Tx          port.Transactor
 	States      port.TenantStates
 	Store       port.ViewStore
@@ -33,7 +39,12 @@ type Deps struct {
 
 type Service struct{ d Deps }
 
-func New(d Deps) *Service { return &Service{d: d} }
+func New(d Deps) *Service {
+	if d.EngineBudget == 0 {
+		d.EngineBudget = engineBudget
+	}
+	return &Service{d: d}
+}
 
 // gate is what a view reads of the tenant's state row, in the transaction of the read.
 type gate struct {

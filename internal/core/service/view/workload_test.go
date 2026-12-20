@@ -178,6 +178,21 @@ func TestAnEngineThatDoesNotAnswerIsWorkflowEngineUnavailableOnBothStatuses(t *t
 	assert.Equal(t, errcode.WorkflowEngineUnavailable, codeOf(t, err))
 }
 
+func TestEngineReadsThatExceedTheirOverallBudgetAreWorkflowEngineUnavailable(t *testing.T) {
+	r := newRig(t)
+	r.seeded()
+	r.svc = New(Deps{Tx: r.tx, States: r.states, Store: r.store, ACL: r.acl, Departments: r.depts, Engine: r.engine, EngineBudget: time.Millisecond})
+	r.engine.EXPECT().ReaderTasks(gomock.Any(), gomock.Any(), "READY", "").DoAndReturn(
+		func(ctx context.Context, _ identity.Identity, _, _ string) (port.ReaderTaskPage, error) {
+			<-ctx.Done()
+			return port.ReaderTaskPage{}, ctx.Err()
+		})
+
+	_, err := r.svc.Workload(member(nil), ownRequest())
+
+	assert.Equal(t, errcode.WorkflowEngineUnavailable, codeOf(t, err))
+}
+
 func TestAReadModelFailureAfterTheEngineAnsweredIsPassedOn(t *testing.T) {
 	r := newRig(t)
 	r.seeded()
