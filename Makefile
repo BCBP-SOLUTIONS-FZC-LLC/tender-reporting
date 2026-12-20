@@ -53,7 +53,7 @@ help:
 	@echo "make test-stable-full  repeat every changed test package whole five times, all with -race (Docker; before release)"
 	@echo "make test-ci           every tier with merged coverage; -race on unit packages"
 	@echo "make cover-check-pkg   fail when a package is below $(COVERAGE_THRESHOLD)% (after test-ci)"
-	@echo "make alerts-check      promtool check and test of the alert rules the chart ships (skipped until the chart exists)"
+	@echo "make alerts-check      promtool check and test of the alert rules, then helm lint and kubeconform of the chart"
 	@echo "make metrics-lint      the HTTP library's metrics lint over a real scrape"
 	@echo "make vuln-check        govulncheck"
 	@echo "make build             build server, worker, jobs and migrate"
@@ -242,7 +242,8 @@ cover: test-ci
 alerts-check:
 	@if [ -d $(ALERTS_DIR) ]; then \
 		promtool check rules $(ALERTS_DIR)/tender_reporting_alerts.yaml && \
-		promtool test rules $(ALERTS_DIR)/tender_reporting_alerts_test.yaml; \
+		promtool test rules $(ALERTS_DIR)/tender_reporting_alerts_test.yaml && \
+		bash .github/scripts/helm-check.sh; \
 	else echo "no alert rules under $(ALERTS_DIR) yet: the chart is not built"; fi
 
 .PHONY: metrics-lint

@@ -1,0 +1,86 @@
+{{- /*
+One CronJob per entry of cronjobs (LLD §7.1): named tender-reporting-<name> with hyphens, concurrencyPolicy Forbid,
+restartPolicy Never, backoffLimit 0, startingDeadlineSeconds equal to the interval, schedules in UTC. A suspended entry
+is rendered and does not run. A job runs `jobs <name>` with the worker pool's credential only. A failed run is followed
+by the next scheduled run.
+*/ -}}
+{{- $files := list (include "tr.file" (dict "root" . "name" "workerDatabase") | fromYaml) }}
+{{- range $name := keys .Values.cronjobs | sortAlpha }}
+{{- $cj := index $.Values.cronjobs $name }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tender-reporting-{{ include "tr.jobKebab" $name }}
+  labels:
+    {{- include "tr.commonLabels" $ | nindent 4 }}
+    app.kubernetes.io/name: tender-reporting
+    app.kubernetes.io/component: job
+    tender-reporting.bcbp-solutions.com/job: {{ include "tr.jobKebab" $name }}
+spec:
+  schedule: {{ $cj.schedule | quote }}
+  timeZone: Etc/UTC
+  suspend: {{ $cj.suspend | default false }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $cj.intervalSeconds }}
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tender-reporting
+        app.kubernetes.io/component: job
+        tender-reporting.bcbp-solutions.com/job: {{ include "tr.jobKebab" $name }}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $cj.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "tr.commonLabels" $ | nindent 12 }}
+            app.kubernetes.io/name: tender-reporting
+            app.kubernetes.io/component: job
+            tender-reporting.bcbp-solutions.com/job: {{ include "tr.jobKebab" $name }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $.Values.serviceAccounts.api.name }}
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "tr.podSecurityContext" $ | nindent 12 }}
+          containers:
+            - name: jobs
+              image: {{ include "tr.image" $ | quote }}
+              imagePullPolicy: {{ $.Values.image.pullPolicy }}
+              command: ["/jobs"]
+              args: [{{ include "tr.jobKebab" $name | quote }}]
+              securityContext:
+                {{- include "tr.containerSecurityContext" $ | nindent 16 }}
+              env:
+                {{- include "tr.env" $ | nindent 16 }}
+                {{- include "tr.secretEnv" (dict "files" $files) | nindent 16 }}
+                - name: JOB_INTERVAL_SECONDS
+                  value: {{ $cj.intervalSeconds | toString | quote }}
+                - name: JOB_STALE_AFTER_SECONDS
+                  value: {{ $cj.staleAfterSeconds | toString | quote }}
+              resources:
+                {{- toYaml $.Values.jobResources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+                {{- include "tr.secretVolumeMounts" (dict "files" $files) | nindent 16 }}
+          volumes:
+            - name: tmp
+              emptyDir: {}
+            {{- include "tr.secretVolumes" (dict "files" $files) | nindent 12 }}
+          {{- with $.Values.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

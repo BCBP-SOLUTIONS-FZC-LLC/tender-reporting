@@ -1,0 +1,28 @@
+{{- /*
+API Deployment tender-reporting (LLD §7.1): the three user routes and the three mesh routes on the application port,
+metrics on the metrics port. It holds the API pool's credential only. The container is named tender-reporting, which the
+restart alert matches.
+*/ -}}
+{{- $files := list (include "tr.file" (dict "root" . "name" "database") | fromYaml) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tender-reporting
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+    {{- include "tr.apiSelector" . | nindent 4 }}
+spec:
+  {{- if le (int .Values.api.replicas.max) (int .Values.api.replicas.min) }}
+  replicas: {{ .Values.api.replicas.min }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "tr.apiSelector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    {{- include "tr.deploymentPod" (dict "root" . "container" "tender-reporting" "selector" (include "tr.apiSelector" .) "command" "/server" "env" (include "tr.apiEnv" .) "files" $files "resources" .Values.resources) | nindent 4 }}

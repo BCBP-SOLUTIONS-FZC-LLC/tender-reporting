@@ -50,7 +50,7 @@ The service defines none.
 
 | Metric | Type | Labels | Values | Meaning | Built |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `..._security_events_total` | counter | `event` | `tenancy_violation` for a refusal by row-level security | Security events by name | yes |
+| `..._security_events_total` | counter | `event` | `tenancy_violation` for a refusal by row-level security or a mesh route whose path tenant differs from the tenant of the call; `caller_not_admitted` for a mesh caller the route does not admit (no alert reads it) | Security events by name | yes |
 | `..._catalog_code_missing_total` | counter | `code` | `TENDER_BD`, `CONTRACTS` | Department codes the Catalog no longer knows | yes |
 | `..._events_dropped_total` | counter | `reason` | `cutoff`, `deleted_tenant`, `unknown_type` | Events dropped before they changed the read model | yes |
 | `..._rebuild_failures_total` | counter | - | - | Rebuilds that gave up after their retries | yes |
@@ -62,4 +62,8 @@ The service defines none.
 | `..._job_stale_after_seconds` | gauge | `cronjob` | - | The CronJob's staleness threshold | yes |
 | `..._job_items_total` | counter | `result` | The per-item results of a run | Items a CronJob run handled, by result | yes |
 
-The collectors exist; the code that records most of them (the consumers, the rebuild runner and the inbox prune job) is not built, so these series stay at zero until it is. The job series are pushed to the Pushgateway under the job name `tender-reporting-jobs`, grouped by `cronjob`. The worker exposes the rebuild and lag metrics on its own metrics port; nothing per tenant is pushed (LLD §7.1 item 2).
+The code does not declare the `cronjob` label of the job series. The Pushgateway's grouping key adds it to every pushed series, and its value is the job's name (`inbox-prune`). The job series are pushed under the job name `tender-reporting-jobs`; Prometheus scrapes them from the Pushgateway with `honor_labels`. The worker exposes the rebuild and lag metrics on its own metrics port, and the API exposes the security, catalog and dependency metrics on its own; nothing per tenant is pushed (LLD §7.1 item 2).
+
+## Alerts
+
+The alert rules read only the series above and the platform series of Tier 1 (`platform_http_*`, `platform_dependency_request_seconds`, `platform_dlq_depth`) and the Kubernetes series `kube_job_status_failed` and `kube_pod_container_status_restarts_total`. Each alert's runbook is a section of [runbooks.md](../runbooks.md). `make alerts-check` runs `promtool` over the rules and their tests.

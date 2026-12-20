@@ -1,0 +1,23 @@
+{{- range $component, $name := dict "api" "tender-reporting" "worker" "tender-reporting-worker" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tr.commonLabels" $ | nindent 4 }}
+    {{- include (printf "tr.%sSelector" $component) $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include (printf "tr.%sSelector" $component) $ | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $.Values.port }}
+      targetPort: http
+      protocol: TCP
+    - name: metrics
+      port: {{ $.Values.metricsPort }}
+      targetPort: metrics
+      protocol: TCP
+{{- end }}

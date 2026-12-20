@@ -1,0 +1,94 @@
+{{- /*
+Istio AuthorizationPolicies of LLD §6.2. Each is an ALLOW list, so a request no rule matches is refused. The paths use
+Istio path templates ({*} matches one segment), which need Istio 1.22 or later; Istio strips the query string before
+matching. Health probes are rewritten by the sidecar to its own port and need no rule here. The handler compares the same
+principals again on each internal route, from the CALLER_* variables this chart sets from mesh.callers.*. The worker
+admits only the metrics scraper; CronJob pods serve nothing and admit no caller.
+*/ -}}
+{{- if .Values.mesh.enabled }}
+{{- $td := .Values.mesh.trustDomain }}
+{{- $c := .Values.mesh.callers }}
+{{- $port := .Values.port | toString }}
+{{- $metrics := .Values.metricsPort | toString }}
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: tender-reporting
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "tr.apiSelector" . | nindent 6 }}
+  action: ALLOW
+  rules:
+    {{- if $c.gateway }}
+    # Gateway: the analytics, progress and workload reads.
+    - from:
+        - source:
+            principals: [{{ include "tr.principal" (dict "trustDomain" $td "principal" $c.gateway) | quote }}]
+      to:
+        - operation:
+            ports: [{{ $port | quote }}]
+            methods: ["GET"]
+            paths:
+              - "/api/v1/analytics/{*}"
+              - "/api/v1/tenders/{*}/progress"
+              - "/api/v1/workload"
+    {{- end }}
+    {{- if $c.tenderDeparture }}
+    # The Tender Service's departure job: the tenant's read-model deletion.
+    - from:
+        - source:
+            principals: [{{ include "tr.principal" (dict "trustDomain" $td "principal" $c.tenderDeparture) | quote }}]
+      to:
+        - operation:
+            ports: [{{ $port | quote }}]
+            methods: ["DELETE"]
+            paths: ["/api/v1/internal/tenants/{*}/read-model"]
+    {{- end }}
+    {{- if $c.operator }}
+    # The operator tooling: the rebuild request and its status.
+    - from:
+        - source:
+            principals: [{{ include "tr.principal" (dict "trustDomain" $td "principal" $c.operator) | quote }}]
+      to:
+        - operation:
+            ports: [{{ $port | quote }}]
+            methods: ["POST", "GET"]
+            paths: ["/api/v1/internal/tenants/{*}/rebuild"]
+    {{- end }}
+    {{- if $c.metricsScraper }}
+    - from:
+        - source:
+            principals: [{{ include "tr.principal" (dict "trustDomain" $td "principal" $c.metricsScraper) | quote }}]
+      to:
+        - operation:
+            ports: [{{ $metrics | quote }}]
+            methods: ["GET"]
+            paths: ["/metrics"]
+    {{- end }}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: tender-reporting-worker
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "tr.workerSelector" . | nindent 6 }}
+  action: ALLOW
+  rules:
+    {{- if $c.metricsScraper }}
+    - from:
+        - source:
+            principals: [{{ include "tr.principal" (dict "trustDomain" $td "principal" $c.metricsScraper) | quote }}]
+      to:
+        - operation:
+            ports: [{{ $metrics | quote }}]
+            methods: ["GET"]
+            paths: ["/metrics"]
+    {{- end }}
+{{- end }}
