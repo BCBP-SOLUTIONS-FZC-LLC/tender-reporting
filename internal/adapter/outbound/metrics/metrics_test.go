@@ -1,0 +1,132 @@
+package metrics
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
+)
+
+func TestMain(m *testing.M) {
+	_ = gincommon.ObservabilityMiddlewares(gincommon.Config{ServiceName: "tender-reporting", Domain: "tender_management", Environment: "dev"})
+	os.Exit(m.Run())
+}
+
+func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m, err := New(reg)
+	require.NoError(t, err)
+
+	m.SecurityEvent("tenancy_violation")
+	m.SecurityEvent("tenancy_violation")
+	m.CatalogCodeMissing("TENDER_BD")
+	m.EventDropped("cutoff")
+	m.EventApplyLag("tender", 3*time.Second)
+	m.RebuildDuration(90 * time.Second)
+	m.RebuildFailed()
+	m.OldestSeedingAge(2 * time.Minute)
+	m.OldestSeedingAge(time.Minute)
+	at := time.Unix(1_800_000_000, 0)
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobSuccess, Items: map[string]int{"deleted": 2}, At: at, Interval: time.Hour, StaleAfter: 3 * time.Hour})
+
+	assert.InDelta(t, 2, testutil.ToFloat64(m.securityEvents.WithLabelValues("tenancy_violation")), 0)
+	assert.InDelta(t, 1, testutil.ToFloat64(m.catalogMissing.WithLabelValues("TENDER_BD")), 0)
+	assert.InDelta(t, 1, testutil.ToFloat64(m.eventsDropped.WithLabelValues("cutoff")), 0)
+	assert.Equal(t, 1, testutil.CollectAndCount(m.eventLag))
+	assert.Equal(t, 1, testutil.CollectAndCount(m.rebuildDuration))
+	assert.InDelta(t, 1, testutil.ToFloat64(m.rebuildFailures), 0)
+	assert.InDelta(t, 60, testutil.ToFloat64(m.oldestSeeding), 0, "a sample sets the gauge, not adds to it")
+	assert.InDelta(t, 2, testutil.ToFloat64(m.jobItems.WithLabelValues("deleted")), 0)
+	assert.InDelta(t, float64(at.Unix()), testutil.ToFloat64(m.lastSuccess.WithLabelValues()), 0)
+	assert.InDelta(t, 3600, testutil.ToFloat64(m.interval.WithLabelValues()), 0)
+	assert.InDelta(t, 10800, testutil.ToFloat64(m.staleAfter.WithLabelValues()), 0)
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		assert.Regexp(t, `^tender_management_tender_reporting_[a-z_]+$`, f.GetName())
+	}
+}
+
+func TestFailedJobRunLeavesTheLastSuccessUnset(t *testing.T) {
+	m, err := New(prometheus.NewRegistry())
+	require.NoError(t, err)
+
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobFailure, At: time.Now()})
+
+	assert.Zero(t, testutil.CollectAndCount(m.lastSuccess), "no success series exists until a run succeeds")
+	assert.Zero(t, testutil.CollectAndCount(m.interval))
+}
+
+func TestOnlyASuccessfulRunAdvancesTheLastSuccess(t *testing.T) {
+	m, err := New(prometheus.NewRegistry())
+	require.NoError(t, err)
+	first, later := time.Unix(1_800_000_000, 0), time.Unix(1_800_003_600, 0)
+
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobSuccess, At: first})
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobFailure, At: later})
+
+	assert.InDelta(t, float64(first.Unix()), testutil.ToFloat64(m.lastSuccess.WithLabelValues()), 0)
+
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobSuccess, At: later})
+
+	assert.InDelta(t, float64(later.Unix()), testutil.ToFloat64(m.lastSuccess.WithLabelValues()), 0)
+}
+
+func TestBuildingTheMetricsTwiceSharesOneSet(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	first, err := New(reg)
+	require.NoError(t, err)
+	second, err := New(reg)
+	require.NoError(t, err)
+
+	first.SecurityEvent("tenancy_violation")
+
+	assert.InDelta(t, 1, testutil.ToFloat64(second.securityEvents.WithLabelValues("tenancy_violation")), 0)
+}
+
+func TestNewOnARegistryHoldingAServiceMetricNameOfAnotherTypeNamesTheClashAndBuildsTheRest(t *testing.T) {
+	const clash = "tender_management_tender_reporting_events_dropped_total"
+	reg := prometheus.NewRegistry()
+	require.NoError(t, reg.Register(prometheus.NewGauge(prometheus.GaugeOpts{Name: clash, Help: "another collector"})))
+
+	m, err := New(reg)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, clash)
+	require.NotNil(t, m)
+	m.CatalogCodeMissing("CONTRACTS")
+	assert.InDelta(t, 1, testutil.ToFloat64(m.catalogMissing.WithLabelValues("CONTRACTS")), 0)
+}
+
+func TestPushGroupsByCronJobWithPostSemantics(t *testing.T) {
+	var method, path, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	reg := prometheus.NewRegistry()
+	m, err := New(reg)
+	require.NoError(t, err)
+	m.JobRun("inbox-prune", port.JobRun{Outcome: port.JobSuccess, At: time.Now(), Interval: 24 * time.Hour, StaleAfter: 48 * time.Hour})
+
+	require.NoError(t, Push(context.Background(), srv.URL, "inbox-prune", reg))
+
+	assert.Equal(t, http.MethodPost, method, "POST keeps the series a failed run leaves unset")
+	assert.Equal(t, "/metrics/job/tender-reporting-jobs/cronjob/inbox-prune", path)
+	assert.NotEmpty(t, body)
+}
