@@ -189,6 +189,13 @@ type TaskClaimed struct {
 	ClaimedBy uuid.UUID
 }
 
+// TaskLeadFilled sets the lead of a task that has none, from the engine's open-task read; a lead an event already set
+// stands, as the read is older than the events queued behind it (LLD §2.3 item 5).
+type TaskLeadFilled struct {
+	Task
+	LeadUserID uuid.UUID
+}
+
 // TaskReassigned replaces OldUserID with NewUserID among the holders, and makes NewUserID the lead when OldUserID was.
 type TaskReassigned struct {
 	Task
@@ -224,5 +231,6 @@ func (Outcome) isCommand()              {}
 func (ExchangeRates) isCommand()        {}
 func (TaskCreated) isCommand()          {}
 func (TaskClaimed) isCommand()          {}
+func (TaskLeadFilled) isCommand()       {}
 func (TaskReassigned) isCommand()       {}
 func (TaskEnded) isCommand()            {}
