@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -45,8 +46,13 @@ func (p *Process) Run(stop <-chan struct{}) error {
 	errs := make(chan error, len(p.Servers)+len(p.Background))
 	for _, s := range p.Servers {
 		go func(s Server) {
-			p.Log.Info("server starting", map[string]any{"server": s.Name, "addr": s.HTTP.Addr})
-			if err := s.HTTP.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			l, err := net.Listen("tcp", s.HTTP.Addr)
+			if err != nil {
+				errs <- fmt.Errorf("%s server: %w", s.Name, err)
+				return
+			}
+			p.Log.Info("server listening", map[string]any{"server": s.Name, "addr": l.Addr().String()})
+			if err := s.HTTP.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errs <- fmt.Errorf("%s server: %w", s.Name, err)
 			}
 		}(s)

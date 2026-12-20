@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -170,15 +172,47 @@ func (p *process) terminate(t *testing.T) int {
 	return p.exit(t, stopDeadline)
 }
 
-// freePort answers a port nothing listens on at the moment; the process under test binds it right after.
-func freePort(t *testing.T) string {
+// baseURL answers the URL of one of the process's servers ("http" or "metrics"). The process listens on port 0 and logs
+// the address it bound, which this reads from its output, so no test picks a port.
+func (p *process) baseURL(t *testing.T, server string) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	defer func() { _ = l.Close() }()
-	_, port, err := net.SplitHostPort(l.Addr().String())
-	require.NoError(t, err)
-	return port
+	tick := time.NewTicker(pollEvery)
+	defer tick.Stop()
+	deadline := time.After(readyDeadline)
+	for {
+		if addr, ok := boundAddress(p.out.String(), server); ok {
+			_, port, err := net.SplitHostPort(addr)
+			require.NoError(t, err)
+			return "http://127.0.0.1:" + port
+		}
+		select {
+		case code := <-p.done:
+			t.Fatalf("the process exited with %d before it logged the address of its %s server\n%s", code, server, p.out.String())
+		case <-deadline:
+			t.Fatalf("the process did not log the address of its %s server within %s\n%s", server, readyDeadline, p.out.String())
+		case <-tick.C:
+		}
+	}
+}
+
+// boundAddress finds the "server listening" line of a server in the process output.
+func boundAddress(output, server string) (string, bool) {
+	// The logger writes the message, a tab and the fields as JSON.
+	const marker = "server listening\t"
+	for _, line := range strings.Split(output, "\n") {
+		_, fieldsJSON, found := strings.Cut(line, marker)
+		if !found {
+			continue
+		}
+		var fields struct {
+			Server string `json:"server"`
+			Addr   string `json:"addr"`
+		}
+		if json.Unmarshal([]byte(fieldsJSON), &fields) == nil && fields.Server == server && fields.Addr != "" {
+			return fields.Addr, true
+		}
+	}
+	return "", false
 }
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}

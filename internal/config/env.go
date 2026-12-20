@@ -137,8 +137,9 @@ func (r *reader) boolean(name string, def bool) bool {
 
 func (r *reader) port(name string, def int) int {
 	n := r.integer(name, int64(def))
-	if n < 1 || n > 65535 {
-		r.invalid = append(r.invalid, name+" (a port from 1 to 65535)")
+	// Port 0 lets the operating system pick one; the process logs the address it bound.
+	if n < 0 || n > 65535 {
+		r.invalid = append(r.invalid, name+" (a port from 0 to 65535)")
 		return def
 	}
 	return int(n)

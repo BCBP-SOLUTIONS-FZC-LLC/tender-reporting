@@ -10,12 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func serviceEnv(t *testing.T) (env map[string]string, base, metrics string) {
-	t.Helper()
-	httpPort, metricsPort := freePort(t), freePort(t)
-	env = baseEnv()
-	env["HTTP_PORT"], env["METRICS_PORT"] = httpPort, metricsPort
-	return env, "http://127.0.0.1:" + httpPort, "http://127.0.0.1:" + metricsPort
+// serviceEnv is the environment of a server or worker that listens on port 0 and logs the addresses it bound.
+func serviceEnv() map[string]string {
+	env := baseEnv()
+	env["HTTP_PORT"], env["METRICS_PORT"] = "0", "0"
+	return env
 }
 
 type readiness struct {
@@ -25,8 +24,8 @@ type readiness struct {
 }
 
 func TestServerAnswersProbesAndStopsOnTerm(t *testing.T) {
-	env, base, metrics := serviceEnv(t)
-	p := startProcess(t, "server", env)
+	p := startProcess(t, "server", serviceEnv())
+	base, metrics := p.baseURL(t, "http"), p.baseURL(t, "metrics")
 	waitReady(t, p, base)
 
 	status, _, body := get(t, base+"/healthz", nil)
@@ -58,8 +57,8 @@ func TestServerAnswersProbesAndStopsOnTerm(t *testing.T) {
 }
 
 func TestWorkerAnswersProbesAndStopsOnTerm(t *testing.T) {
-	env, base, metrics := serviceEnv(t)
-	p := startProcess(t, "worker", env)
+	p := startProcess(t, "worker", serviceEnv())
+	base, metrics := p.baseURL(t, "http"), p.baseURL(t, "metrics")
 	waitReady(t, p, base)
 
 	status, _, body := get(t, base+"/healthz", nil)
@@ -76,9 +75,10 @@ func TestWorkerAnswersProbesAndStopsOnTerm(t *testing.T) {
 }
 
 func TestServerStaysReadyWhenAPeerIsDown(t *testing.T) {
-	env, base, _ := serviceEnv(t)
+	env := serviceEnv()
 	env["CATALOG_BASE_URL"] = "http://127.0.0.1:1"
 	p := startProcess(t, "server", env)
+	base := p.baseURL(t, "http")
 	waitReady(t, p, base)
 
 	_, _, body := get(t, base+"/readyz", nil)
@@ -91,7 +91,7 @@ func TestServerStaysReadyWhenAPeerIsDown(t *testing.T) {
 }
 
 func TestServerRefusesToStartAsTheWrongRole(t *testing.T) {
-	env, _, _ := serviceEnv(t)
+	env := serviceEnv()
 	env["DATABASE_URL_FILE"] = env["WORKER_DATABASE_URL_FILE"]
 	p := startProcess(t, "server", env)
 

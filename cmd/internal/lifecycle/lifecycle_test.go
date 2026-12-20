@@ -63,6 +63,52 @@ func TestStopDrainsInOrder(t *testing.T) {
 	assert.Equal(t, []string{"background", "closer"}, order)
 }
 
+// addrLog reports the bound address of each "server listening" line.
+type addrLog struct {
+	recLog
+	listening chan string
+}
+
+func (l *addrLog) Info(m string, f map[string]any) {
+	l.recLog.Info(m, f)
+	if m == "server listening" {
+		l.listening <- f["addr"].(string)
+	}
+}
+
+func TestServerLogsTheAddressItBoundOnPortZero(t *testing.T) {
+	log := &addrLog{listening: make(chan string, 1)}
+	p := &Process{
+		Log:        log,
+		Servers:    []Server{{Name: "http", HTTP: &http.Server{Addr: "127.0.0.1:0", ReadHeaderTimeout: time.Second}}},
+		Grace:      30 * time.Second,
+		DrainDelay: zero(),
+	}
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- p.Run(stop) }()
+
+	var addr string
+	select {
+	case addr = <-log.listening:
+	case <-time.After(30 * time.Second):
+		close(stop)
+		<-done
+		require.Fail(t, "the server did not log its bound address")
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err == nil {
+		_ = conn.Close()
+	}
+	close(stop)
+	require.NoError(t, <-done)
+
+	require.NoError(t, err, "the logged address is the one the server listens on")
+	_, port, splitErr := net.SplitHostPort(addr)
+	require.NoError(t, splitErr)
+	assert.NotEqual(t, "0", port)
+}
+
 func TestFailureStopsTheProcess(t *testing.T) {
 	log := &recLog{}
 	p := &Process{

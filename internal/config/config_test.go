@@ -121,6 +121,17 @@ func TestLoadRefusesInvalidValues(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsPortZeroSoTheOperatingSystemPicksOne(t *testing.T) {
+	env := apiEnv()
+	env["HTTP_PORT"], env["METRICS_PORT"] = "0", "0"
+
+	cfg, err := Load(API, MapSource(env))
+
+	require.NoError(t, err)
+	assert.Equal(t, 0, cfg.Process.HTTPPort)
+	assert.Equal(t, 0, cfg.Process.MetricsPort)
+}
+
 func TestLoadRefusesDebugLogsInStagingAndProduction(t *testing.T) {
 	for _, env := range []string{"staging", "prod"} {
 		vars := apiEnv()
