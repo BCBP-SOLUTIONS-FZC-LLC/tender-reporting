@@ -15,6 +15,8 @@
 #   5. events.InitMetrics (the platform-events metrics identity) is called only in cmd/internal/boot/.
 #   6. No AWS SNS or SQS client import outside the places depguard allows (.golangci.yml): the SNS client nowhere,
 #      the SQS client only in cmd/worker and internal/adapter/inbound/events.
+#   7. No non-empty events.Envelope struct literal, and no hand-written SQL against processed_events (Go string
+#      or sqlc query): the inbox is read and written by platform-events' inbox store only.
 #
 # Scope: cmd/ and internal/, production Go files (the sqlcgen packages and the port mocks excluded).
 set -euo pipefail
@@ -79,6 +81,19 @@ scan(r'"github\.com/aws/aws-sdk-go(-v2)?/service/sns"',
 scan(r'"github\.com/aws/aws-sdk-go(-v2)?/service/sqs"',
      "AWS SQS client outside cmd/worker and internal/adapter/inbound/events",
      lambda p: worker(p) or p.startswith("internal/adapter/inbound/events/"))
+scan(r'\bevents\.Envelope(\[[^\]]*\])?\s*\{\s*[^}\s]',
+     "events.Envelope struct literal; envelopes come only from platform-events")
+
+INBOX_SQL_RE = re.compile(r'\b(from|into|update|join|delete\s+from|truncate)\s+(public\.)?processed_events\b',
+                          re.IGNORECASE)
+for posix, text in production_files():
+    for m in re.finditer(r'`([^`]*)`', text, re.DOTALL):
+        if INBOX_SQL_RE.search(m.group(1)):
+            errors.append(f"{posix}:{text.count(chr(10), 0, m.start()) + 1}: "
+                          "hand-written SQL against processed_events; use the inbox store")
+for path in sorted(Path("db/queries").rglob("*.sql")):
+    if INBOX_SQL_RE.search(path.read_text(encoding="utf-8")):
+        errors.append(f"{path.as_posix()}: sqlc query against processed_events; use the inbox store")
 
 if errors:
     for e in errors:
