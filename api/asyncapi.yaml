@@ -63,8 +63,8 @@ channels:
         $ref: '#/components/messages/TenderDecisionRecorded'
       TenderOutcomeRecorded:
         $ref: '#/components/messages/TenderOutcomeRecorded'
-      TenderExchangeRatesChanged:
-        $ref: '#/components/messages/TenderExchangeRatesChanged'
+      TenderTenantExchangeRatesChanged:
+        $ref: '#/components/messages/TenderTenantExchangeRatesChanged'
   wf.workflow.events:
     address: wf-workflow-events
     description: Workflow Engine events (logical name wf.workflow.events). Queue wf-workflow-reporting-q, inbox
@@ -117,7 +117,7 @@ operations:
     - $ref: '#/channels/tender.events/messages/TenderSubmissionResponseReceived'
     - $ref: '#/channels/tender.events/messages/TenderDecisionRecorded'
     - $ref: '#/channels/tender.events/messages/TenderOutcomeRecorded'
-    - $ref: '#/channels/tender.events/messages/TenderExchangeRatesChanged'
+    - $ref: '#/channels/tender.events/messages/TenderTenantExchangeRatesChanged'
   consumeWorkflowTaskEvents:
     action: receive
     channel:
@@ -456,18 +456,18 @@ components:
           properties:
             data:
               $ref: '#/components/schemas/TenderOutcomeRecordedPayload'
-    TenderExchangeRatesChanged:
-      name: TenderExchangeRatesChanged
-      title: TenderExchangeRatesChanged
+    TenderTenantExchangeRatesChanged:
+      name: TenderTenantExchangeRatesChanged
+      title: TenderTenantExchangeRatesChanged
       contentType: application/json
-      summary: TenderExchangeRatesChanged, published by the Tender Service (Tender-Reporting contract 0.6).
+      summary: TenderTenantExchangeRatesChanged, published by the Tender Service (Tender-Reporting contract 0.6).
       payload:
         allOf:
         - $ref: '#/components/schemas/EventEnvelope'
         - type: object
           properties:
             data:
-              $ref: '#/components/schemas/TenderExchangeRatesChangedPayload'
+              $ref: '#/components/schemas/TenderTenantExchangeRatesChangedPayload'
     WorkflowTaskCreated:
       name: WorkflowTaskCreated
       title: WorkflowTaskCreated
@@ -2808,7 +2808,7 @@ components:
       - chain_seq
       - occurred_at
       description: Payload of `TenderOutcomeRecorded`.
-    TenderExchangeRatesChangedPayload:
+    TenderTenantExchangeRatesChangedPayload:
       type: object
       properties:
         base_currency:
@@ -2830,7 +2830,7 @@ components:
                 type: string
                 pattern: ^[0-9]{1,12}(\.[0-9]{1,10})?$
                 description: Base-currency value of one unit of the currency.
-              rate_date:
+              as_of:
                 type: string
                 format: date
                 description: The rate's date.
@@ -2838,16 +2838,21 @@ components:
             required:
             - currency
             - rate
-            - rate_date
+            - as_of
           description: The rates in force, one per currency; empty after a base-currency change.
         settings_version:
           type: integer
           description: The tenant settings row's version; Reporting keeps the highest.
+        changed_at:
+          type: string
+          format: date-time
+          description: When the settings row changed.
       additionalProperties: false
       required:
       - base_currency
       - rates
       - settings_version
+      - changed_at
       description: 'The tenant''s base currency and exchange rates after a change. Envelope subject: the tenant
         id.'
     EventEnvelope:
