@@ -83,7 +83,7 @@ func NewRouter(cfg Config) (*gin.Engine, error) {
 		chain := append([]gin.HandlerFunc{securityEvents(metrics), UserIdentity()}, protected...)
 		return append(chain, rt.Handlers...)
 	}
-	routes := Join(cfg.Routes, notBuiltRoutes(cfg.Callers))
+	routes := Join(cfg.Routes, notBuiltRoutes())
 	if err := register(r.Group(InternalPrefix), ops, routes.Internal, internalChain); err != nil {
 		return nil, err
 	}

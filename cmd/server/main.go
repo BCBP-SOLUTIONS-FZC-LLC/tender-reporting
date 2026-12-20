@@ -14,9 +14,17 @@ import (
 	httpadapter "github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/inbound/http"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/peer"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/postgres"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/postgres/readmodel"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/adapter/outbound/postgres/state"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/config"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/service/tenant"
 )
+
+// systemClock reads the host's clock for the deletion budget.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
 
 // requestDeadline bounds a request; an analytics query holds 15 s of it (LLD §7.3).
 const requestDeadline = 30 * time.Second
@@ -55,6 +63,8 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 		return nil, err
 	}
 
+	callers := httpadapter.MeshCallers{TenderDeparture: cfg.Callers.TenderDeparture, Operator: cfg.Callers.Operator}
+	tenants := tenant.New(postgres.NewTransactor(app, m), state.New(app), readmodel.New(app), systemClock{})
 	proc := &lifecycle.Process{Log: log, Grace: cfg.Process.ShutdownGrace}
 	probe := &http.Client{Timeout: time.Second}
 	router, err := httpadapter.NewRouter(httpadapter.Config{
@@ -68,8 +78,8 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 			{Name: peer.TenderACL, Ping: httpadapter.PingFunc(peer.Probe(probe, cfg.Peers["TENDER_ACL"].BaseURL))},
 			{Name: peer.Catalog, Ping: httpadapter.PingFunc(peer.Probe(probe, cfg.Peers["CATALOG"].BaseURL))},
 		},
-		Routes:  httpadapter.BuiltRoutes(httpadapter.Services{}),
-		Callers: httpadapter.MeshCallers{TenderDeparture: cfg.Callers.TenderDeparture, Operator: cfg.Callers.Operator},
+		Routes:  httpadapter.BuiltRoutes(httpadapter.Services{Callers: callers, Tenants: tenants}),
+		Callers: callers,
 		Log:     log,
 		Metrics: m,
 	})

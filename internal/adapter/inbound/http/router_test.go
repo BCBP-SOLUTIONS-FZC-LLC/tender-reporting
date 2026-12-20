@@ -78,9 +78,13 @@ func TestEveryUserOperationNeedsAnIdentityThenAnswers501UntilBuilt(t *testing.T)
 	}
 }
 
-func TestEveryMeshOperationAdmitsOnlyItsCallerThenAnswers501UntilBuilt(t *testing.T) {
+func TestEveryMeshOperationAdmitsOnlyItsCallerAndRefusesAnotherTenantsPath(t *testing.T) {
 	m := &countingMetrics{}
-	r := newTestRouter(t, okPing(), m)
+	r, err := NewRouter(Config{
+		Gin: testGin, AppEnv: "dev", RequestDeadline: 30 * time.Second, DB: okPing(), Callers: testCallers, Metrics: m,
+		Routes: BuiltRoutes(Services{Callers: testCallers, Tenants: &fakeTenants{next: 1}}),
+	})
+	require.NoError(t, err)
 	tenant := uuid.New()
 	base := "/api/v1/internal/tenants/" + tenant.String()
 	cases := []struct{ method, path, caller, other string }{
@@ -92,7 +96,7 @@ func TestEveryMeshOperationAdmitsOnlyItsCallerThenAnswers501UntilBuilt(t *testin
 	for _, c := range cases {
 		h := meshHeaders(tenant)
 		h[headerClientCert] = "URI=spiffe://" + c.caller
-		assert.Equal(t, http.StatusNotImplemented, send(r, c.method, c.path, h).Code, c.method+" "+c.path)
+		assert.Less(t, send(r, c.method, c.path, h).Code, 300, c.method+" "+c.path)
 
 		h[headerClientCert] = "URI=spiffe://" + c.other
 		w := send(r, c.method, c.path, h)

@@ -85,12 +85,13 @@ type MeshCallers struct {
 // Services are the services the built routes call. A group gets its field here when it is built.
 type Services struct {
 	Callers MeshCallers
+	Tenants TenantService
 }
 
 // BuiltRoutes is the route table the server registers. A route group is added here when it is built, and its
 // operations leave NotBuilt in the same change.
-func BuiltRoutes(Services) Routes {
-	return Routes{}
+func BuiltRoutes(s Services) Routes {
+	return tenantRoutes(s)
 }
 
 // NotBuilt lists the operations of api/openapi.yaml that no route serves yet; each answers 501 until built. The list
@@ -100,32 +101,18 @@ var NotBuilt = []string{
 	"GET /api/v1/analytics/{report}",
 	"GET /api/v1/tenders/{tender_id}/progress",
 	"GET /api/v1/workload",
-	"DELETE /api/v1/internal/tenants/{tenant_id}/read-model",
-	"POST /api/v1/internal/tenants/{tenant_id}/rebuild",
-	"GET /api/v1/internal/tenants/{tenant_id}/rebuild",
 }
 
 var specParam = regexp.MustCompile(`/\{([A-Za-z_]+)\}`)
 
-// notBuiltRoutes gives every NotBuilt operation a route that answers 501, behind the identity chain its kind has, so a
-// caller meets the refusals of LLD §4.1 before the 501.
-func notBuiltRoutes(c MeshCallers) Routes {
+// notBuiltRoutes gives every NotBuilt operation a route that answers 501 behind the user identity chain, so a caller
+// meets the refusals of LLD §4.1 before the 501. Only user routes are left; the mesh routes are built.
+func notBuiltRoutes() Routes {
 	var out Routes
 	for _, op := range NotBuilt {
 		method, path, _ := strings.Cut(op, " ")
 		path = specParam.ReplaceAllString(path, "/:$1")
-		switch {
-		case strings.HasPrefix(path, InternalPrefix+"/"):
-			callers := []string{c.Operator}
-			if strings.HasSuffix(path, "/read-model") {
-				callers = []string{c.TenderDeparture}
-			}
-			out.Internal = append(out.Internal, Route{
-				Method: method, Path: strings.TrimPrefix(path, InternalPrefix), Callers: callers, Handlers: []gin.HandlerFunc{notImplemented},
-			})
-		default:
-			out.User = append(out.User, Route{Method: method, Path: strings.TrimPrefix(path, UserPrefix), Handlers: []gin.HandlerFunc{notImplemented}})
-		}
+		out.User = append(out.User, Route{Method: method, Path: strings.TrimPrefix(path, UserPrefix), Handlers: []gin.HandlerFunc{notImplemented}})
 	}
 	return out
 }

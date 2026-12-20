@@ -79,7 +79,7 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 		flush()
 		return nil, err
 	}
-	proc.Background = runs
+	proc.Background = append(runs, rebuildRunner(cfg, pool, m, log, beats.Beat))
 	proc.Closers = []func(context.Context) error{
 		pool.DrainAndClose,
 		func(context.Context) error { flush(); return nil },

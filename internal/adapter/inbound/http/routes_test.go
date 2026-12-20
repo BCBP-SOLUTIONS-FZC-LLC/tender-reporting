@@ -73,15 +73,21 @@ func TestEveryOperationIsRoutedOrNotBuiltYet(t *testing.T) {
 	for op := range pending {
 		assert.Contains(t, ops, op, "a not-built entry outside api/openapi.yaml")
 	}
-	assert.Len(t, NotBuilt, 6, "stage 1 builds none of the six operations")
+	assert.Len(t, NotBuilt, 3, "the three report routes wait for stage 4")
 }
 
-func TestNotBuiltRoutesAdmitEachMeshRouteItsOwnCaller(t *testing.T) {
-	callers := MeshCallers{TenderDeparture: "tender-app/tender-departure", Operator: "ops/operator"}
-
-	routes := notBuiltRoutes(callers)
+func TestOnlyTheReportRoutesAreLeftAsNotBuilt(t *testing.T) {
+	routes := notBuiltRoutes()
 
 	assert.Len(t, routes.User, 3)
+	assert.Empty(t, routes.Internal)
+}
+
+func TestEachMeshRouteAdmitsItsOwnCaller(t *testing.T) {
+	callers := MeshCallers{TenderDeparture: "tender-app/tender-departure", Operator: "ops/operator"}
+
+	routes := BuiltRoutes(Services{Callers: callers})
+
 	require.Len(t, routes.Internal, 3)
 	byOp := map[string][]string{}
 	for _, r := range routes.Internal {
