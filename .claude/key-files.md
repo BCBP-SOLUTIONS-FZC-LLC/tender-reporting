@@ -1,9 +1,12 @@
 # Key Files
 
-The files that carry the critical logic of `tender-reporting`. [ARCHITECTURE.md](../ARCHITECTURE.md) has the layer model and the boundaries. Files for the consumers, the rebuild runner, the reports and the views do not exist yet; this list names what is built.
+The files that carry the critical logic of `tender-reporting`. [ARCHITECTURE.md](../ARCHITECTURE.md) has the layer model and the boundaries. Files for the rebuild runner, the reports and the views do not exist yet; this list names what is built.
 
 - **`cmd/server/main.go`**: the API composition root. The router on `HTTP_PORT`, metrics on `METRICS_PORT`, the API pool, the drain-then-stop shutdown (LLD §8.1 item 3).
-- **`cmd/worker/main.go`**: the worker composition root. The probes and metrics, the worker pool, the liveness that fails when a component has not ticked for 90 seconds. The queue consumers and the rebuild runner are added here.
+- **`cmd/worker/main.go`**: the worker composition root. The probes and metrics, the worker pool, the liveness that fails when a component has not ticked for 90 seconds. **`events.go`**: one consumer per queue with its dispatcher and inbox key (`tender_reporting`, `wf_reporting`). The rebuild runner is added here.
+- **`internal/core/domain/readmodel/`**: the commands an event makes (`command.go`) and the decoding of the 14 lifecycle types and every other consumed event into them (`decode.go`).
+- **`internal/core/service/ingest/ingest.go`**: the event transaction's rules: the tenant row under a key-share lock, first event of an unknown tenant, deleted tenant, restore cutoff, both generations, `last_applied_at`.
+- **`internal/adapter/inbound/events/dispatcher.go`**: envelope checks, dead-lettering, unknown types and the inbox claim. **`internal/adapter/outbound/postgres/inbox.go`**: the claim in the event's transaction. **`internal/adapter/outbound/postgres/readmodel/store.go`**: writes each command; its SQL is `db/queries/readmodel/` (the sequence guards are in the `ON CONFLICT` clauses).
 - **`cmd/jobs/main.go`**: the job table, one run per invocation. **`prune.go`**: the inbox prune, which deletes `processed_events` rows older than 8 days (LLD §7.1).
 - **`cmd/migrate/main.go`**: the migration Job. It applies the service migrations, then the platform-events inbox migrations.
 - **`cmd/internal/boot/boot.go`**: configuration load, the logger, telemetry and the HTTP library's configuration. **`cmd/internal/lifecycle/`**: start, graceful stop and the liveness heartbeats.

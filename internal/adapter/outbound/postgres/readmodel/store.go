@@ -4,6 +4,7 @@ package readmodel
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,26 +31,39 @@ func (s *Store) run(ctx context.Context, fn func(q *sqlcgen.Queries) error) erro
 	return postgres.Exec(ctx, s.pool, func(db postgres.DBTX) error { return fn(sqlcgen.New(db)) })
 }
 
+// chain runs the statements of one command in order and stops at the first failure.
+func chain(steps ...func() error) error {
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// jsonOf encodes a column value made of strings and numbers only, which cannot fail to encode.
+func jsonOf(v any) json.RawMessage {
+	raw, _ := json.Marshal(v)
+	return raw
+}
+
 func (s *Store) LockTenant(ctx context.Context, tenantID uuid.UUID) (port.TenantGate, bool, error) {
 	var gate port.TenantGate
-	found := true
 	err := s.run(ctx, func(q *sqlcgen.Queries) error {
 		row, err := q.LockTenantState(ctx, tenantID)
-		if err == pgx.ErrNoRows {
-			found = false
-			return nil
+		if err == nil {
+			gate = port.TenantGate{CurrentGeneration: row.CurrentGeneration, RestoreCutoff: row.RestoreCutoff, DeletedAt: row.DeletedAt}
+			if row.RebuildingGeneration.Valid {
+				g := row.RebuildingGeneration.Int32
+				gate.RebuildingGeneration = &g
+			}
 		}
-		if err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-		gate = port.TenantGate{CurrentGeneration: row.CurrentGeneration, RestoreCutoff: row.RestoreCutoff, DeletedAt: row.DeletedAt}
-		if row.RebuildingGeneration.Valid {
-			g := row.RebuildingGeneration.Int32
-			gate.RebuildingGeneration = &g
-		}
-		return nil
+		return err //nolint:wrapcheck // the caller names the operation
 	})
-	return gate, found, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return gate, false, nil
+	}
+	return gate, err == nil, err
 }
 
 func (s *Store) RequestFirstRebuild(ctx context.Context, tenantID uuid.UUID) error {
@@ -65,151 +79,177 @@ func (s *Store) RaiseLastApplied(ctx context.Context, tenantID uuid.UUID, at tim
 // Apply writes one command to one generation. A command type the store does not know is a programming error.
 func (s *Store) Apply(ctx context.Context, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
 	return s.run(ctx, func(q *sqlcgen.Queries) error {
+		w := writer{ctx: ctx, q: q, tenant: tenantID, generation: generation}
 		switch c := cmd.(type) {
-		case readmodel.TenderState, readmodel.TenderDetails, readmodel.TenderDepartments, readmodel.TenderReceived, readmodel.TenderRestricted:
-			return applyTender(ctx, q, tenantID, generation, c)
-		case readmodel.Deliverable, readmodel.DeliverableAbandoned, readmodel.Section, readmodel.Record, readmodel.Outcome, readmodel.ExchangeRates:
-			return applyRows(ctx, q, tenantID, generation, c)
-		case readmodel.TaskCreated, readmodel.TaskClaimed, readmodel.TaskReassigned, readmodel.TaskEnded:
-			return applyTask(ctx, q, tenantID, generation, c)
+		case readmodel.TenderState:
+			return w.tenderState(c)
+		case readmodel.TenderDetails:
+			return w.tenderDetails(c)
+		case readmodel.TenderDepartments:
+			return w.tenderDepartments(c)
+		case readmodel.TenderReceived:
+			return w.tenderReceived(c)
+		case readmodel.TenderRestricted:
+			return w.tenderRestricted(c)
+		case readmodel.Deliverable:
+			return w.deliverable(c)
+		case readmodel.DeliverableAbandoned:
+			return w.abandoned(c)
+		case readmodel.Section:
+			return w.section(c)
+		case readmodel.Record:
+			return w.record(c)
+		case readmodel.Outcome:
+			return w.outcome(c)
+		case readmodel.ExchangeRates:
+			return w.rates(c)
+		case readmodel.TaskCreated:
+			return w.task(c.Task, func() error {
+				return q.CreateTask(ctx, sqlcgen.CreateTaskParams{
+					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, DueAt: c.DueAt,
+				})
+			})
+		case readmodel.TaskClaimed:
+			return w.task(c.Task, func() error {
+				return q.ClaimTask(ctx, sqlcgen.ClaimTaskParams{
+					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, LeadUserID: &c.ClaimedBy,
+				})
+			})
+		case readmodel.TaskReassigned:
+			return w.task(c.Task, func() error {
+				return q.ReassignTask(ctx, sqlcgen.ReassignTaskParams{
+					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, OldUserID: c.OldUserID, NewUserID: c.NewUserID,
+				})
+			})
+		case readmodel.TaskEnded:
+			return w.task(c.Task, func() error {
+				return q.EndTask(ctx, sqlcgen.EndTaskParams{
+					TenantID: tenantID, Generation: generation, TaskID: c.TaskID, TenderID: c.TenderID, StageID: c.StageID, NodeKey: c.NodeKey,
+					DepartmentID: c.DepartmentID, AssigneeUserIds: c.AssigneeUserIDs, EndedAt: &c.At, EndReason: &c.Reason,
+				})
+			})
 		}
 		return fmt.Errorf("readmodel store: unknown command %T", cmd)
 	})
 }
 
-func applyTender(ctx context.Context, q *sqlcgen.Queries, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
-	switch c := cmd.(type) {
-	case readmodel.TenderState:
-		return q.UpsertTenderState(ctx, sqlcgen.UpsertTenderStateParams{
-			TenantID: tenantID, Generation: generation, TenderID: c.TenderID, State: &c.State, HeldFromState: c.HeldFromState,
-			StateChangedAt: &c.StateChangedAt, TerminalAt: c.TerminalAt, Seq: c.Seq,
-		})
-	case readmodel.TenderDetails:
-		return q.UpsertTenderDetails(ctx, sqlcgen.UpsertTenderDetailsParams{
-			TenantID: tenantID, Generation: generation, TenderID: c.TenderID, ClientID: c.ClientID, BdOwnerUserID: c.BDOwnerUserID,
-			Sector: c.Sector, Region: c.Region, EstimatedValue: c.EstimatedValue, EstimatedValueCurrency: c.Currency,
-			SubmissionDeadline: c.SubmissionDeadline, Seq: c.Seq,
-		})
-	case readmodel.TenderDepartments:
-		return q.UpsertTenderDepartments(ctx, sqlcgen.UpsertTenderDepartmentsParams{
-			TenantID: tenantID, Generation: generation, TenderID: c.TenderID, SharedDepartmentIds: c.SharedDepartmentIDs,
-			Version: c.Version, Seq: c.Seq,
-		})
-	case readmodel.TenderReceived:
-		return q.SetTenderReceivedAt(ctx, sqlcgen.SetTenderReceivedAtParams{
-			TenantID: tenantID, Generation: generation, TenderID: c.TenderID, ReceivedAt: &c.ReceivedAt,
-		})
-	default: // readmodel.TenderRestricted: the Tender row and the Tender's outcome row (LLD §2.2 item 5)
-		restricted := cmd.(readmodel.TenderRestricted)
-		if err := q.SetTenderRestricted(ctx, sqlcgen.SetTenderRestrictedParams{TenantID: tenantID, Generation: generation, TenderID: restricted.TenderID}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-		return q.SetOutcomeRestricted(ctx, sqlcgen.SetOutcomeRestrictedParams{TenantID: tenantID, Generation: generation, TenderID: restricted.TenderID})
-	}
+// writer carries what every statement of one command shares.
+type writer struct {
+	ctx        context.Context //nolint:containedctx // scoped to one command
+	q          *sqlcgen.Queries
+	tenant     uuid.UUID
+	generation int32
 }
 
-func applyRows(ctx context.Context, q *sqlcgen.Queries, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
-	switch c := cmd.(type) {
-	case readmodel.Deliverable:
-		if err := q.UpsertDeliverable(ctx, sqlcgen.UpsertDeliverableParams{
-			TenantID: tenantID, Generation: generation, DeliverableID: c.DeliverableID, TenderID: c.TenderID, StageID: &c.StageID,
-			PackageID: c.PackageID, DeliverableKey: &c.DeliverableKey, OwningDepartmentID: &c.OwningDepartmentID,
-			ContributingDepartmentIds: c.ContributingDepartmentIDs, State: c.State, PrepareNodeKey: c.PrepareNodeKey,
-			ReviewNodeKey: c.ReviewNodeKey, ApproveNodeKey: c.ApproveNodeKey, OwnerUserID: c.OwnerUserID, DueAt: c.DueAt,
-			RecordVersion: pgtype.Int8{Int64: c.RecordVersion, Valid: true}, OccurredAt: c.OccurredAt, Seq: c.Seq,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-		return q.MapOpenTasksToDeliverable(ctx, sqlcgen.MapOpenTasksToDeliverableParams{TenantID: tenantID, Generation: generation, DeliverableID: c.DeliverableID})
-	case readmodel.DeliverableAbandoned:
-		if err := q.UpsertDeliverableAbandoned(ctx, sqlcgen.UpsertDeliverableAbandonedParams{
-			TenantID: tenantID, Generation: generation, DeliverableID: c.DeliverableID, TenderID: c.TenderID, StageID: &c.StageID,
-			OwningDepartmentID: &c.OwningDepartmentID, OccurredAt: c.OccurredAt, Seq: c.Seq,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-		return q.MapOpenTasksToDeliverable(ctx, sqlcgen.MapOpenTasksToDeliverableParams{TenantID: tenantID, Generation: generation, DeliverableID: c.DeliverableID})
-	case readmodel.Section:
-		return q.UpsertSection(ctx, sqlcgen.UpsertSectionParams{
-			TenantID: tenantID, Generation: generation, SectionID: c.SectionID, TenderID: c.TenderID, DeliverableID: c.DeliverableID,
-			SectionState: c.SectionState, OccurredAt: c.OccurredAt, Seq: c.Seq,
-		})
-	case readmodel.Record:
-		return q.UpsertRecord(ctx, sqlcgen.UpsertRecordParams{
-			TenantID: tenantID, Generation: generation, RecordID: c.RecordID, RecordType: c.RecordType, TenderID: c.TenderID,
-			DeliverableID: c.DeliverableID, Kind: c.Kind, State: c.State, OccurredAt: c.OccurredAt, Seq: c.Seq,
-		})
-	case readmodel.Outcome:
-		return upsertOutcome(ctx, q, tenantID, generation, c)
-	default: // readmodel.ExchangeRates
-		rates := cmd.(readmodel.ExchangeRates)
-		raw, err := json.Marshal(rates.Rates)
-		if err != nil {
-			return fmt.Errorf("marshal rates: %w", err)
-		}
-		return q.UpsertExchangeRates(ctx, sqlcgen.UpsertExchangeRatesParams{
-			TenantID: tenantID, Generation: generation, BaseCurrency: rates.BaseCurrency, Rates: raw, SettingsVersion: rates.SettingsVersion,
-		})
-	}
-}
-
-func upsertOutcome(ctx context.Context, q *sqlcgen.Queries, tenantID uuid.UUID, generation int32, c readmodel.Outcome) error {
-	categories, err := json.Marshal(c.BidCostByCategory)
-	if err != nil {
-		return fmt.Errorf("marshal bid cost by category: %w", err)
-	}
-	competitors, err := json.Marshal(c.Competitors)
-	if err != nil {
-		return fmt.Errorf("marshal competitors: %w", err)
-	}
-	return q.UpsertOutcome(ctx, sqlcgen.UpsertOutcomeParams{
-		TenantID: tenantID, Generation: generation, OutcomeID: c.OutcomeID, TenderID: c.TenderID, FinalState: c.FinalState,
-		ClientID: c.ClientID, Sector: c.Sector, Region: c.Region, Currency: c.Currency, ReasonCategory: c.ReasonCategory,
-		EstimatedValue: c.EstimatedValue, AwardedValue: c.AwardedValue, BidCostHours: c.BidCostHours,
-		BidCostAmount: c.BidCostAmount, BidCostCurrency: c.BidCostCurrency, BidCostByCategory: categories,
-		WithdrawnBy: c.WithdrawnBy, SubmittedAt: c.SubmittedAt, ClosedOn: pgtype.Date{Time: c.ClosedOn, Valid: true},
-		Competitors: competitors, Restricted: c.Restricted, RecordVersion: c.RecordVersion, Seq: c.Seq,
+func (w writer) tenderState(c readmodel.TenderState) error {
+	return w.q.UpsertTenderState(w.ctx, sqlcgen.UpsertTenderStateParams{
+		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, State: &c.State, HeldFromState: c.HeldFromState,
+		StateChangedAt: &c.StateChangedAt, TerminalAt: c.TerminalAt, Seq: c.Seq,
 	})
 }
 
-func applyTask(ctx context.Context, q *sqlcgen.Queries, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
-	var task readmodel.Task
-	switch c := cmd.(type) {
-	case readmodel.TaskCreated:
-		task = c.Task
-		if err := q.CreateTask(ctx, sqlcgen.CreateTaskParams{
-			TenantID: tenantID, Generation: generation, TaskID: task.TaskID, TenderID: task.TenderID, StageID: task.StageID,
-			NodeKey: task.NodeKey, DepartmentID: task.DepartmentID, AssigneeUserIds: task.AssigneeUserIDs, DueAt: c.DueAt,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-	case readmodel.TaskClaimed:
-		task = c.Task
-		if err := q.ClaimTask(ctx, sqlcgen.ClaimTaskParams{
-			TenantID: tenantID, Generation: generation, TaskID: task.TaskID, TenderID: task.TenderID, StageID: task.StageID,
-			NodeKey: task.NodeKey, DepartmentID: task.DepartmentID, AssigneeUserIds: task.AssigneeUserIDs, LeadUserID: &c.ClaimedBy,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-	case readmodel.TaskReassigned:
-		task = c.Task
-		if err := q.ReassignTask(ctx, sqlcgen.ReassignTaskParams{
-			TenantID: tenantID, Generation: generation, TaskID: task.TaskID, TenderID: task.TenderID, StageID: task.StageID,
-			NodeKey: task.NodeKey, DepartmentID: task.DepartmentID, AssigneeUserIds: task.AssigneeUserIDs, OldUserID: c.OldUserID,
-			NewUserID: c.NewUserID,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-	default: // readmodel.TaskEnded
-		ended := cmd.(readmodel.TaskEnded)
-		task = ended.Task
-		if err := q.EndTask(ctx, sqlcgen.EndTaskParams{
-			TenantID: tenantID, Generation: generation, TaskID: task.TaskID, TenderID: task.TenderID, StageID: task.StageID,
-			NodeKey: task.NodeKey, DepartmentID: task.DepartmentID, AssigneeUserIds: task.AssigneeUserIDs, EndedAt: &ended.At,
-			EndReason: &ended.Reason,
-		}); err != nil {
-			return err //nolint:wrapcheck // the caller names the operation
-		}
-	}
-	return q.MapTaskToDeliverable(ctx, sqlcgen.MapTaskToDeliverableParams{TenantID: tenantID, Generation: generation, TaskID: task.TaskID})
+func (w writer) tenderDetails(c readmodel.TenderDetails) error {
+	return w.q.UpsertTenderDetails(w.ctx, sqlcgen.UpsertTenderDetailsParams{
+		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, ClientID: c.ClientID, BdOwnerUserID: c.BDOwnerUserID,
+		Sector: c.Sector, Region: c.Region, EstimatedValue: c.EstimatedValue, EstimatedValueCurrency: c.Currency,
+		SubmissionDeadline: c.SubmissionDeadline, Seq: c.Seq,
+	})
+}
+
+func (w writer) tenderDepartments(c readmodel.TenderDepartments) error {
+	return w.q.UpsertTenderDepartments(w.ctx, sqlcgen.UpsertTenderDepartmentsParams{
+		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, SharedDepartmentIds: c.SharedDepartmentIDs,
+		Version: c.Version, Seq: c.Seq,
+	})
+}
+
+func (w writer) tenderReceived(c readmodel.TenderReceived) error {
+	return w.q.SetTenderReceivedAt(w.ctx, sqlcgen.SetTenderReceivedAtParams{
+		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, ReceivedAt: &c.ReceivedAt,
+	})
+}
+
+// tenderRestricted flags the Tender row and the Tender's outcome row (LLD §2.2 item 5).
+func (w writer) tenderRestricted(c readmodel.TenderRestricted) error {
+	return chain(
+		func() error {
+			return w.q.SetTenderRestricted(w.ctx, sqlcgen.SetTenderRestrictedParams{TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID})
+		},
+		func() error {
+			return w.q.SetOutcomeRestricted(w.ctx, sqlcgen.SetOutcomeRestrictedParams{TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID})
+		},
+	)
+}
+
+// mapTasks maps the tasks waiting for the Deliverable, once its row exists (LLD §2.2 item 9).
+func (w writer) mapTasks(deliverableID uuid.UUID) error {
+	return w.q.MapOpenTasksToDeliverable(w.ctx, sqlcgen.MapOpenTasksToDeliverableParams{TenantID: w.tenant, Generation: w.generation, DeliverableID: deliverableID})
+}
+
+func (w writer) deliverable(c readmodel.Deliverable) error {
+	return chain(
+		func() error {
+			return w.q.UpsertDeliverable(w.ctx, sqlcgen.UpsertDeliverableParams{
+				TenantID: w.tenant, Generation: w.generation, DeliverableID: c.DeliverableID, TenderID: c.TenderID, StageID: &c.StageID,
+				PackageID: c.PackageID, DeliverableKey: &c.DeliverableKey, OwningDepartmentID: &c.OwningDepartmentID,
+				ContributingDepartmentIds: c.ContributingDepartmentIDs, State: c.State, PrepareNodeKey: c.PrepareNodeKey,
+				ReviewNodeKey: c.ReviewNodeKey, ApproveNodeKey: c.ApproveNodeKey, OwnerUserID: c.OwnerUserID, DueAt: c.DueAt,
+				RecordVersion: pgtype.Int8{Int64: c.RecordVersion, Valid: true}, OccurredAt: c.OccurredAt, Seq: c.Seq,
+			})
+		},
+		func() error { return w.mapTasks(c.DeliverableID) },
+	)
+}
+
+func (w writer) abandoned(c readmodel.DeliverableAbandoned) error {
+	return chain(
+		func() error {
+			return w.q.UpsertDeliverableAbandoned(w.ctx, sqlcgen.UpsertDeliverableAbandonedParams{
+				TenantID: w.tenant, Generation: w.generation, DeliverableID: c.DeliverableID, TenderID: c.TenderID, StageID: &c.StageID,
+				OwningDepartmentID: &c.OwningDepartmentID, OccurredAt: c.OccurredAt, Seq: c.Seq,
+			})
+		},
+		func() error { return w.mapTasks(c.DeliverableID) },
+	)
+}
+
+func (w writer) section(c readmodel.Section) error {
+	return w.q.UpsertSection(w.ctx, sqlcgen.UpsertSectionParams{
+		TenantID: w.tenant, Generation: w.generation, SectionID: c.SectionID, TenderID: c.TenderID, DeliverableID: c.DeliverableID,
+		SectionState: c.SectionState, OccurredAt: c.OccurredAt, Seq: c.Seq,
+	})
+}
+
+func (w writer) record(c readmodel.Record) error {
+	return w.q.UpsertRecord(w.ctx, sqlcgen.UpsertRecordParams{
+		TenantID: w.tenant, Generation: w.generation, RecordID: c.RecordID, RecordType: c.RecordType, TenderID: c.TenderID,
+		DeliverableID: c.DeliverableID, Kind: c.Kind, State: c.State, OccurredAt: c.OccurredAt, Seq: c.Seq,
+	})
+}
+
+func (w writer) outcome(c readmodel.Outcome) error {
+	return w.q.UpsertOutcome(w.ctx, sqlcgen.UpsertOutcomeParams{
+		TenantID: w.tenant, Generation: w.generation, OutcomeID: c.OutcomeID, TenderID: c.TenderID, FinalState: c.FinalState,
+		ClientID: c.ClientID, Sector: c.Sector, Region: c.Region, Currency: c.Currency, ReasonCategory: c.ReasonCategory,
+		EstimatedValue: c.EstimatedValue, AwardedValue: c.AwardedValue, BidCostHours: c.BidCostHours,
+		BidCostAmount: c.BidCostAmount, BidCostCurrency: c.BidCostCurrency, BidCostByCategory: jsonOf(c.BidCostByCategory),
+		WithdrawnBy: c.WithdrawnBy, SubmittedAt: c.SubmittedAt, ClosedOn: pgtype.Date{Time: c.ClosedOn, Valid: true},
+		Competitors: jsonOf(c.Competitors), Restricted: c.Restricted, RecordVersion: c.RecordVersion, Seq: c.Seq,
+	})
+}
+
+func (w writer) rates(c readmodel.ExchangeRates) error {
+	return w.q.UpsertExchangeRates(w.ctx, sqlcgen.UpsertExchangeRatesParams{
+		TenantID: w.tenant, Generation: w.generation, BaseCurrency: c.BaseCurrency, Rates: jsonOf(c.Rates), SettingsVersion: c.SettingsVersion,
+	})
+}
+
+// task writes the task statement and then maps the task to its Deliverable (LLD §2.2 item 9).
+func (w writer) task(t readmodel.Task, write func() error) error {
+	return chain(write, func() error {
+		return w.q.MapTaskToDeliverable(w.ctx, sqlcgen.MapTaskToDeliverableParams{TenantID: w.tenant, Generation: w.generation, TaskID: t.TaskID})
+	})
 }

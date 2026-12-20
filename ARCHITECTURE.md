@@ -7,8 +7,8 @@ The Tender Reporting Service is one Go module with four binaries. It is the repo
 | Binary | Runs as | Does |
 | :--- | :--- | :--- |
 | `cmd/server` | `tender-reporting` Deployment | The HTTP API under `/api/v1` and `/api/v1/internal`, the probes, and metrics on a separate port |
-| `cmd/worker` | `tender-reporting-worker` Deployment | The probes and metrics. The consumers of the two queues and the rebuild runner are added here and are not built yet |
-| `cmd/jobs` | CronJob | Runs one named job and exits. The inbox prune is not built yet |
+| `cmd/worker` | `tender-reporting-worker` Deployment | The probes and metrics, and the consumers of the two queues. The rebuild runner is added here and is not built yet |
+| `cmd/jobs` | CronJob | Runs one named job and exits. The inbox prune is built |
 | `cmd/migrate` | The pre-upgrade Job | Applies the service migrations, then the platform-events inbox migrations |
 
 ## Read model
@@ -22,9 +22,9 @@ The service is one module in the hexagonal layout.
 ```
 internal/core/domain/<package>/     entities, error codes
 internal/core/port/                 the interfaces the core needs from its adapters
-internal/core/service/<package>/    use cases (not built yet)
+internal/core/service/<package>/    use cases (ingest built)
 internal/adapter/inbound/http/      the router, identity, request decoding, problem responses
-internal/adapter/inbound/events/    queue consumers (not built yet)
+internal/adapter/inbound/events/    the dispatchers of the queue consumers
 internal/adapter/outbound/<name>/   PostgreSQL, the peers, the metrics
 ```
 
