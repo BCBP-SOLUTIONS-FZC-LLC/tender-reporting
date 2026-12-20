@@ -49,7 +49,7 @@ type PipelineGroup struct {
 	Suppressed bool                `json:"suppressed,omitempty"`
 }
 
-// Capacity is the bid capacity in use: a count, or suppressed below 3 (LLD §2.5 item 6).
+// Capacity is the bid capacity in use: a count, or suppressed below 3 or when a part of it is (LLD §2.5 item 6).
 type Capacity struct {
 	Count      *int64 `json:"count,omitzero"`
 	Suppressed bool   `json:"suppressed,omitempty"`
@@ -77,6 +77,7 @@ func BuildPipeline(req Request, asOf time.Time, in PipelineInput, conv *Converte
 	slices.Sort(states)
 
 	var active int64
+	var activeHidden, onHoldHidden bool
 	for _, state := range states {
 		cells := byState[state]
 		var tenders int64
@@ -91,6 +92,8 @@ func BuildPipeline(req Request, asOf time.Time, in PipelineInput, conv *Converte
 		g := PipelineGroup{State: state}
 		if tenders < MinTenders {
 			g.Suppressed = true
+			activeHidden = activeHidden || state == stateActive
+			onHoldHidden = onHoldHidden || state == stateOnHold
 			out.Groups = append(out.Groups, g)
 			continue
 		}
@@ -105,12 +108,18 @@ func BuildPipeline(req Request, asOf time.Time, in PipelineInput, conv *Converte
 	}
 
 	capacity := active
+	var heldActive int64
 	for _, h := range in.Held {
 		if h.State == stateActive {
-			capacity += h.Tenders
+			heldActive += h.Tenders
 		}
 	}
-	out.CapacityUsed = Capacity{Suppressed: capacity < MinTenders}
+	capacity += heldActive
+	// A sum is suppressed when any of its parts is (LLD §2.5): the Active group, and the held-from-Active entry, which
+	// is hidden with its group or by a small sibling. A part that counts no Tender hides nothing.
+	siblingHidden := slices.ContainsFunc(in.Held, func(c HeldFromCell) bool { return c.Tenders < MinTenders })
+	partHidden := activeHidden || (heldActive > 0 && (onHoldHidden || siblingHidden))
+	out.CapacityUsed = Capacity{Suppressed: capacity < MinTenders || partHidden}
 	if !out.CapacityUsed.Suppressed {
 		out.CapacityUsed.Count = &capacity
 	}

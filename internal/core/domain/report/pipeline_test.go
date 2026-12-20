@@ -128,6 +128,34 @@ func TestPipelineCapacityBelowThreeIsSuppressedAndNoneIsToo(t *testing.T) {
 	assert.Equal(t, []any{}, none["groups"])
 }
 
+func TestPipelineCapacityIsSuppressedWhenAPartIsSuppressed(t *testing.T) {
+	cases := map[string]PipelineInput{
+		"the Active group is suppressed": {
+			Cells: []PipelineCell{{State: "active", Tenders: 2}, {State: "on_hold", Tenders: 5}},
+			Held:  []HeldFromCell{{State: "active", Tenders: 5}},
+		},
+		"the held-from-Active entry is hidden by a small sibling": {
+			Cells: []PipelineCell{{State: "active", Tenders: 5}, {State: "on_hold", Tenders: 6}},
+			Held:  []HeldFromCell{{State: "active", Tenders: 4}, {State: "assessing", Tenders: 2}},
+		},
+		"the On hold group is suppressed": {
+			Cells: []PipelineCell{{State: "active", Tenders: 5}, {State: "on_hold", Tenders: 2}},
+			Held:  []HeldFromCell{{State: "active", Tenders: 2}},
+		},
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, map[string]any{"suppressed": true}, pipelineJSON(t, in, nil)["capacity_used"])
+		})
+	}
+}
+
+func TestPipelineCapacityIsShownWhenAPartCountsNoTender(t *testing.T) {
+	in := PipelineInput{Cells: []PipelineCell{{State: "on_hold", Tenders: 3}}, Held: []HeldFromCell{{State: "active", Tenders: 3}}}
+
+	assert.Equal(t, map[string]any{"count": float64(3)}, pipelineJSON(t, in, nil)["capacity_used"])
+}
+
 func TestPipelineBaseTotalConvertsEachGroupAndSaysWhatItLeftOut(t *testing.T) {
 	in := PipelineInput{Cells: []PipelineCell{
 		{State: "active", Currency: str("USD"), Tenders: 3, Valued: 3, Sum: rat(t, "100")},

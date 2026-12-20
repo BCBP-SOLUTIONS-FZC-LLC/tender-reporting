@@ -148,6 +148,26 @@ func TestBidCostBaseTotalConvertsTheAmountsOfEachGroup(t *testing.T) {
 	assert.Equal(t, "USD", doc["base_currency"])
 }
 
+func TestBidCostLeavesOutHoursWhenOnlyOneOrTwoTendersGiveThem(t *testing.T) {
+	for _, given := range []int64{1, 2} {
+		in := BidCostInput{Cells: []CostCell{{Currency: str("USD"), Tenders: 5, HoursCount: given, AmountCount: 5, Hours: rat(t, "4"), Amount: rat(t, "9")}}}
+
+		groups := groupsOf(t, bidCostDoc(t, in, nil))
+
+		assert.NotContains(t, groups[0], "hours_total", "given by %d", given)
+		assert.NotContains(t, groups[0], "hours_average", "given by %d", given)
+	}
+}
+
+func TestBidCostShowsHoursWhenThreeTendersGiveThem(t *testing.T) {
+	in := BidCostInput{Cells: []CostCell{{Currency: str("USD"), Tenders: 5, HoursCount: 3, AmountCount: 5, Hours: rat(t, "6"), Amount: rat(t, "9")}}}
+
+	groups := groupsOf(t, bidCostDoc(t, in, nil))
+
+	assert.Equal(t, "6.00", groups[0]["hours_total"])
+	assert.Equal(t, "2.00", groups[0]["hours_average"])
+}
+
 func TestBidCostOfAGroupWithNoHoursShowsZeroHours(t *testing.T) {
 	in := BidCostInput{Cells: []CostCell{{Currency: str("USD"), Tenders: 3, AmountCount: 3, Amount: rat(t, "9")}}}
 

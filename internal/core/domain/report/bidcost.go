@@ -89,7 +89,9 @@ func BuildBidCost(req Request, asOf time.Time, in BidCostInput, conv *Converter)
 			}
 			hoursCount += c.HoursCount
 		}
-		group.HoursTotal, group.HoursAverage = money(hours), average(hours, hoursCount)
+		if hoursCount == 0 || hoursCount >= MinTenders {
+			group.HoursTotal, group.HoursAverage = money(hours), average(hours, hoursCount)
+		}
 		var suppressed map[string]bool
 		var lines []Line
 		group.Amounts, lines, suppressed = costEntries(g.items)
