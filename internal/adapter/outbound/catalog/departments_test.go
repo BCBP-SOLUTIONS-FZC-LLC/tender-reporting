@@ -150,6 +150,24 @@ func TestAStaleAnswerCoversACatalogThatIsDownForUpToADay(t *testing.T) {
 	assert.Equal(t, errcode.DepartmentsUnavailable, e.Code)
 }
 
+func TestAStaleAnswerIsServedUpToADayPastItsExpiry(t *testing.T) {
+	d, f, clk, _ := rig(t)
+	_, err := d.SystemDepartments(t.Context(), tenant)
+	require.NoError(t, err)
+	f.set(http.StatusBadGateway, "")
+
+	clk.advance(freshFor + staleFor - time.Second)
+	got, err := d.SystemDepartments(t.Context(), tenant)
+	require.NoError(t, err)
+	assert.Equal(t, contracts, got.Contracts)
+
+	clk.advance(2 * time.Second)
+	_, err = d.SystemDepartments(t.Context(), tenant)
+	e, ok := errcode.As(err)
+	require.True(t, ok)
+	assert.Equal(t, errcode.DepartmentsUnavailable, e.Code)
+}
+
 func TestWithNothingCachedAServerErrorOrNoAnswerIsUnavailable(t *testing.T) {
 	d, f, _, _ := rig(t)
 	f.set(http.StatusServiceUnavailable, "")

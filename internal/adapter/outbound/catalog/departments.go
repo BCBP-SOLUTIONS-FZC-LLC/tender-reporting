@@ -18,7 +18,7 @@ import (
 
 const (
 	// freshFor and staleFor are the cache's life: an answer is current for 600 seconds and serves a Catalog that cannot
-	// answer for a further 24 hours (LLD §7.2).
+	// answer for up to 24 hours past its expiry (LLD §7.2).
 	freshFor = 600 * time.Second
 	staleFor = 24 * time.Hour
 
@@ -70,7 +70,7 @@ func (d *Departments) SystemDepartments(ctx context.Context, tenantID uuid.UUID)
 	switch {
 	case err == nil:
 	case unavailable(err):
-		if have && now.Sub(cached.read) < staleFor {
+		if have && now.Sub(cached.read) < freshFor+staleFor {
 			return cached.got, nil
 		}
 		return port.SystemDepartments{}, errcode.Wrap(errcode.DepartmentsUnavailable, "", err)
