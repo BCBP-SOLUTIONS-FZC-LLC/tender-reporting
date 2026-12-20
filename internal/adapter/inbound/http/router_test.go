@@ -1,0 +1,144 @@
+package http
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/internal/core/port"
+)
+
+type countingMetrics struct {
+	port.NopMetrics
+	events []string
+}
+
+func (m *countingMetrics) SecurityEvent(e string) { m.events = append(m.events, e) }
+
+var testGin = gincommon.Config{ServiceName: "tender-reporting", Domain: "tender_management", Environment: "dev"}
+
+var testCallers = MeshCallers{TenderDeparture: "tender-app/tender-departure", Operator: "ops/operator"}
+
+func newTestRouter(t *testing.T, db Pinger, m port.Metrics) *gin.Engine {
+	t.Helper()
+	r, err := NewRouter(Config{
+		Gin: testGin, AppEnv: "dev", RequestDeadline: 30 * time.Second, DB: db, Callers: testCallers, Metrics: m,
+	})
+	require.NoError(t, err)
+	return r
+}
+
+func send(r http.Handler, method, path string, headers map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestProbesNeedNoIdentityAndHealthzChecksNothing(t *testing.T) {
+	r := newTestRouter(t, downPing(), nil)
+
+	assert.Equal(t, http.StatusOK, send(r, "GET", "/healthz", nil).Code, "healthz never asks the database")
+	assert.Equal(t, http.StatusOK, send(r, "HEAD", "/healthz", nil).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, send(r, "GET", "/readyz", nil).Code)
+	assert.Equal(t, http.StatusServiceUnavailable, send(r, "HEAD", "/readyz", nil).Code)
+	assert.Equal(t, http.StatusOK, send(newTestRouter(t, okPing(), nil), "GET", "/readyz", nil).Code)
+}
+
+func TestTheProbeRouterServesOnlyTheProbes(t *testing.T) {
+	r := NewProbeRouter(Config{Gin: testGin, AppEnv: "dev", DB: okPing(), Live: func() bool { return false }})
+
+	assert.Equal(t, http.StatusServiceUnavailable, send(r, "GET", "/healthz", nil).Code, "a stalled worker is not alive")
+	assert.Equal(t, http.StatusOK, send(r, "GET", "/readyz", nil).Code)
+	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/api/v1/workload", nil).Code)
+}
+
+func TestEveryUserOperationNeedsAnIdentityThenAnswers501UntilBuilt(t *testing.T) {
+	r := newTestRouter(t, okPing(), nil)
+	tenant := uuid.New()
+	paths := []string{"/api/v1/analytics/pipeline", "/api/v1/tenders/" + uuid.NewString() + "/progress", "/api/v1/workload"}
+
+	for _, p := range paths {
+		w := send(r, "GET", p, nil)
+		assert.Equal(t, http.StatusUnauthorized, w.Code, p)
+		assert.Contains(t, w.Body.String(), `"errorCode":"IDENTITY_MISSING"`, p)
+
+		w = send(r, "GET", p, gatewayHeaders(tenant))
+		assert.Equal(t, http.StatusNotImplemented, w.Code, p)
+	}
+}
+
+func TestEveryMeshOperationAdmitsOnlyItsCallerThenAnswers501UntilBuilt(t *testing.T) {
+	m := &countingMetrics{}
+	r := newTestRouter(t, okPing(), m)
+	tenant := uuid.New()
+	base := "/api/v1/internal/tenants/" + tenant.String()
+	cases := []struct{ method, path, caller, other string }{
+		{"DELETE", base + "/read-model", "tender-app/tender-departure", "ops/operator"},
+		{"POST", base + "/rebuild", "ops/operator", "tender-app/tender-departure"},
+		{"GET", base + "/rebuild", "ops/operator", "tender-app/tender-departure"},
+	}
+
+	for _, c := range cases {
+		h := meshHeaders(tenant)
+		h[headerClientCert] = "URI=spiffe://" + c.caller
+		assert.Equal(t, http.StatusNotImplemented, send(r, c.method, c.path, h).Code, c.method+" "+c.path)
+
+		h[headerClientCert] = "URI=spiffe://" + c.other
+		w := send(r, c.method, c.path, h)
+		assert.Equal(t, http.StatusForbidden, w.Code, c.method+" "+c.path)
+		assert.Contains(t, w.Body.String(), `"errorCode":"CALLER_NOT_ADMITTED"`)
+	}
+	h := meshHeaders(tenant)
+	h[headerClientCert] = "URI=spiffe://ops/operator"
+	assert.Equal(t, http.StatusForbidden, send(r, "GET", "/api/v1/internal/tenants/"+uuid.NewString()+"/rebuild", h).Code, "TENANT_PATH_MISMATCH")
+
+	assert.Equal(t, []string{"caller_not_admitted", "caller_not_admitted", "caller_not_admitted", "tenancy_violation"}, m.events)
+}
+
+func TestUnknownRouteAndMethodAreProblems(t *testing.T) {
+	r := newTestRouter(t, okPing(), nil)
+
+	assert.Equal(t, http.StatusNotFound, send(r, "GET", "/nowhere", nil).Code)
+	assert.Equal(t, http.StatusMethodNotAllowed, send(r, "DELETE", "/api/v1/workload", gatewayHeaders(uuid.New())).Code)
+}
+
+func TestNewRouterRefusesARouteOutsideTheSpec(t *testing.T) {
+	_, err := NewRouter(Config{
+		Gin: testGin, DB: okPing(),
+		Routes: Routes{User: []Route{{Method: "GET", Path: "/nowhere", Handlers: []gin.HandlerFunc{func(*gin.Context) {}}}}},
+	})
+	assert.ErrorContains(t, err, "GET /api/v1/nowhere")
+
+	_, err = NewRouter(Config{
+		Gin: testGin, DB: okPing(),
+		Routes: Routes{Internal: []Route{{Method: "GET", Path: "/nowhere", Handlers: []gin.HandlerFunc{func(*gin.Context) {}}}}},
+	})
+	assert.ErrorContains(t, err, "GET /api/v1/internal/nowhere")
+}
+
+func TestOutsideDevTheRouterRunsInReleaseMode(t *testing.T) {
+	t.Cleanup(func() { gin.SetMode(gin.TestMode) })
+
+	_, err := NewRouter(Config{Gin: testGin, DB: okPing(), AppEnv: "prod"})
+
+	require.NoError(t, err)
+	assert.Equal(t, gin.ReleaseMode, gin.Mode())
+}
+
+func TestMetricsHandlerServesOnlyMetrics(t *testing.T) {
+	h := MetricsHandler()
+
+	assert.Equal(t, http.StatusOK, send(h, "GET", "/metrics", nil).Code)
+	assert.Equal(t, http.StatusNotFound, send(h, "GET", "/healthz", nil).Code)
+}
