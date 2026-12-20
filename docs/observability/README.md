@@ -50,7 +50,7 @@ The service defines none.
 
 | Metric | Type | Labels | Values | Meaning | Built |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `..._security_events_total` | counter | `event` | `tenancy_violation` for a refusal by row-level security or a mesh route whose path tenant differs from the tenant of the call; `caller_not_admitted` for a mesh caller the route does not admit (no alert reads it) | Security events by name | yes |
+| `..._security_events_total` | counter | `event` | `tenancy_violation` for a refusal by row-level security or a mesh route whose path tenant differs from the tenant of the call; `caller_not_admitted` for a mesh caller the route does not admit (`TenderReportingCrossTenantViolation` reads both) | Security events by name | yes |
 | `..._catalog_code_missing_total` | counter | `code` | `TENDER_BD`, `CONTRACTS` | Department codes the Catalog no longer knows | yes |
 | `..._events_dropped_total` | counter | `reason` | `cutoff`, `deleted_tenant`, `unknown_type` | Events dropped before they changed the read model | yes |
 | `..._rebuild_failures_total` | counter | - | - | Rebuilds that gave up after their retries | yes |

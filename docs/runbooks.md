@@ -37,11 +37,12 @@ Alerts: `TenderReportingFreshnessFastBurn`, `TenderReportingFreshnessSlowBurn`. 
 
 ## Tenancy violation
 
-Alert: `TenderReportingCrossTenantViolation` (page). Row-level security refused a statement that touched another tenant's rows and the caller received `500 INTERNAL_ERROR`, or a mesh route refused a path tenant that differs from the tenant of the call (`security_events_total{event="tenancy_violation"}`).
+Alert: `TenderReportingCrossTenantViolation` (page). Row-level security refused a statement that touched another tenant's rows and the caller received `500 INTERNAL_ERROR`, or a mesh route refused a path tenant that differs from the tenant of the call (`security_events_total{event="tenancy_violation"}`), or a mesh route refused a caller that is not on its allow-list (`security_events_total{event="caller_not_admitted"}`). The alert's `event` label names which.
 
 1. Treat it as a security incident: tell the security owner before you investigate.
 2. The log line carries the route or event type, the tenant in the request, and the trace id. Find the caller from the trace.
 3. A defect in a query that forgot to set the tenant is fixed and released; the refused statement changed no data.
+4. For `caller_not_admitted`, the mesh policy let through a principal that the route's allow-list refuses. Find the principal in the trace and compare the AuthorizationPolicy with the chart's `mesh.callers`.
 
 ## Tender ACL
 

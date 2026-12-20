@@ -16,14 +16,40 @@ tests:
         domain: tender_management
         service: tender-reporting
         environment: prod
+        event: tenancy_violation
         severity: page
       exp_annotations:
-        summary: A cross-tenant access was refused by row-level security
+        summary: 'A security event was refused: tenancy_violation'
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tenancy-violation
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="caller_not_admitted"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        event: caller_not_admitted
+        severity: page
+      exp_annotations:
+        summary: 'A security event was refused: caller_not_admitted'
         runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tenancy-violation
 - interval: 1m
   input_series:
   - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="tenancy_violation"}
     values: '0x5'
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="other_event"}
+    values: 0 0 1 1 1
   alert_rule_test:
   - eval_time: 4m
     alertname: TenderReportingCrossTenantViolation
@@ -135,7 +161,7 @@ tests:
     exp_alerts: []
 - interval: 1m
   input_series:
-  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox_prune"}
+  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
     values: 86400x3000
   alert_rule_test:
   - eval_time: 2900m
@@ -145,16 +171,16 @@ tests:
         domain: tender_management
         service: tender-reporting
         environment: prod
-        cronjob: inbox_prune
+        cronjob: inbox-prune
         severity: ticket
       exp_annotations:
-        summary: The CronJob inbox_prune has run for two intervals without a success
+        summary: The CronJob inbox-prune has run for two intervals without a success
         runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#job-stale
 - interval: 1m
   input_series:
-  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox_prune"}
+  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
     values: 86400x3000
-  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox_prune"}
+  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
     values: 100x3000
   alert_rule_test:
   - eval_time: 2900m
@@ -261,9 +287,9 @@ tests:
         runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#catalog-code
 - interval: 1m
   input_series:
-  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox_prune"}
+  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
     values: '0x200'
-  - series: tender_management_tender_reporting_job_stale_after_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox_prune"}
+  - series: tender_management_tender_reporting_job_stale_after_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
     values: 7200x200
   alert_rule_test:
   - eval_time: 150m
@@ -273,10 +299,10 @@ tests:
         domain: tender_management
         service: tender-reporting
         environment: prod
-        cronjob: inbox_prune
+        cronjob: inbox-prune
         severity: ticket
       exp_annotations:
-        summary: The CronJob inbox_prune has not succeeded within its stale-after time
+        summary: The CronJob inbox-prune has not succeeded within its stale-after time
         runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#job-stale
 - interval: 1m
   input_series:

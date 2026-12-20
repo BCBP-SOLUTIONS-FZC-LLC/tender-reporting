@@ -186,11 +186,11 @@ groups:
       runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#freshness
   - alert: TenderReportingCrossTenantViolation
     expr: |
-      sum by (domain, service, environment) (increase(tender_management_tender_reporting_security_events_total{service="tender-reporting",event="tenancy_violation"}[5m])) > 0
+      sum by (domain, service, environment, event) (increase(tender_management_tender_reporting_security_events_total{service="tender-reporting",event=~"tenancy_violation|caller_not_admitted"}[5m])) > 0
     labels:
       severity: page
     annotations:
-      summary: A cross-tenant access was refused by row-level security
+      summary: 'A security event was refused: {{ $labels.event }}'
       runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tenancy-violation
   - alert: TenderReportingTenderAclDegraded
     expr: |
