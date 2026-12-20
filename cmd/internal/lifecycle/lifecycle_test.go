@@ -93,7 +93,7 @@ func TestServerLogsTheAddressItBoundOnPortZero(t *testing.T) {
 	case addr = <-log.listening:
 	case <-time.After(30 * time.Second):
 		close(stop)
-		<-done
+		assert.NoError(t, <-done)
 		require.Fail(t, "the server did not log its bound address")
 	}
 	conn, err := net.Dial("tcp", addr)

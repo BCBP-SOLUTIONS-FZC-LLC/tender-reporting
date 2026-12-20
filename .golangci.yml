@@ -72,7 +72,7 @@ linters:
             - $all
             - "!**/cmd/worker/**"
             - "!**/internal/adapter/inbound/events/**"
-            - "!**/_test.go"
+            - "!**/*_test.go"
           deny:
             - pkg: github.com/aws/aws-sdk-go-v2/service/sqs
               desc: "the SQS client belongs to cmd/worker and internal/adapter/inbound/events; consume through platform-events (LLD §5)"
@@ -102,7 +102,7 @@ linters:
         text: 'in a test'
       # The database suite opens raw superuser connections to inspect the schema, so the pool rules do not apply
       # there; the test patterns still do.
-      - path: '^test/postgres/'
+      - path: '^test/(postgres|e2e)/'
         linters:
           - forbidigo
         text: 'pgcommon|database/sql'

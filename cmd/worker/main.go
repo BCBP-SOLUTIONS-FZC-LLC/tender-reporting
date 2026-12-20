@@ -41,7 +41,7 @@ func run(src config.Source, stderr io.Writer, stop <-chan struct{}) int {
 
 // build opens the worker pool, which checks its role at start (LLD §6.1 item 4), and assembles the process.
 func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle.Process, error) {
-	_, flush, err := boot.Telemetry(cfg, log)
+	m, flush, err := boot.Telemetry(cfg, log)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +73,13 @@ func build(ctx context.Context, cfg *config.Config, log port.Logger) (*lifecycle
 		{Name: "http", HTTP: boot.NewServer(cfg.Process.HTTPPort, router)},
 		{Name: "metrics", HTTP: boot.NewServer(cfg.Process.MetricsPort, httpadapter.MetricsHandler())},
 	}
+	runs, err := consumers(cfg, pool, m, log)
+	if err != nil {
+		_ = pool.DrainAndClose(ctx)
+		flush()
+		return nil, err
+	}
+	proc.Background = runs
 	proc.Closers = []func(context.Context) error{
 		pool.DrainAndClose,
 		func(context.Context) error { flush(); return nil },

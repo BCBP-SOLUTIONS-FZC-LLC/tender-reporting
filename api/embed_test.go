@@ -57,7 +57,7 @@ func TestMessagesListsTheConsumedEventTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.True(t, got["TenderReceived"])
-	assert.True(t, got["TenderExchangeRatesChanged"])
+	assert.True(t, got["TenderTenantExchangeRatesChanged"])
 	assert.True(t, got["WorkflowTaskCreated"])
 	_, err = messages([]byte("components: ["))
 	assert.ErrorContains(t, err, "api/asyncapi.yaml")

@@ -46,7 +46,7 @@ func (p *Process) Run(stop <-chan struct{}) error {
 	errs := make(chan error, len(p.Servers)+len(p.Background))
 	for _, s := range p.Servers {
 		go func(s Server) {
-			l, err := net.Listen("tcp", s.HTTP.Addr)
+			l, err := (&net.ListenConfig{}).Listen(bgCtx, "tcp", s.HTTP.Addr)
 			if err != nil {
 				errs <- fmt.Errorf("%s server: %w", s.Name, err)
 				return
