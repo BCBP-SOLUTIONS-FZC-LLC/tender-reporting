@@ -1,0 +1,244 @@
+# Tender Reporting Service chart values. The values of LLD §8.1 keep the names the table gives them; env, secrets,
+# serviceAccounts, cronjobs, network, mesh peers and the monitoring blocks are what the chart needs beyond that table.
+# Overlay one of values-dev.yaml, values-staging.yaml or values-prod.yaml:
+#   helm upgrade --install tender-reporting deploy/helm/tender-reporting -n tender-app \
+#     -f values.yaml -f values-<env>.yaml --set image.digest=sha256:...
+
+# The signed image, pinned by digest. Set by the pipeline.
+image:
+  repository: ghcr.io/bcbp-solutions-fzc-llc/tender-reporting
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The API Deployment: autoscaler bounds (CPU at 70 percent, memory at 80 percent). min == max disables the autoscaler.
+api:
+  replicas:
+    min: 2
+    max: 6
+
+# The worker Deployment: autoscaler bounds and the target depth per replica of both queues, through the platform's
+# external-metrics adapter. queueDepthMetric is the adapter's name for platform_queue_depth, summed over the two queues.
+worker:
+  replicas:
+    min: 2
+    max: 8
+  scale:
+    queueDepth: 500
+    queueDepthMetric: platform_queue_depth
+  pdb:
+    minAvailable: 1
+  # Per pod, until measured.
+  resources:
+    requests: { cpu: 500m, memory: 512Mi }
+    limits: { cpu: "2", memory: 1Gi }
+
+# API disruption budget. 0 renders none (development and staging).
+pdb:
+  minAvailable: 1
+
+# API resources per pod, until measured.
+resources:
+  requests: { cpu: 250m, memory: 256Mi }
+  limits: { cpu: "1", memory: 512Mi }
+
+# Spread across availability zones. An empty topologyKey renders no constraint.
+topologySpread:
+  topologyKey: topology.kubernetes.io/zone
+  maxSkew: 1
+
+# The application port, which also serves the probes, and the metrics port.
+port: 8080
+metricsPort: 9090
+
+# Mounted secret files: the API and worker pooler URLs and the direct migration URL. Each path is <directory>/<key>: the
+# Secret named in secrets.<credential>.secretName is mounted at the directory, and its key is the file name.
+database:
+  urlFile: /var/run/secrets/tender-reporting/database/url
+  workerUrlFile: /var/run/secrets/tender-reporting/worker-database/url
+  migrationUrlFile: /var/run/secrets/tender-reporting/migration-database/url
+
+# Peer addresses.
+tender:
+  baseUrl: ""
+engine:
+  baseUrl: ""
+tenderAcl:
+  baseUrl: ""
+catalog:
+  baseUrl: ""
+pushgateway:
+  url: ""
+otel:
+  endpoint: ""
+
+# The two consumed queues: tender-reporting-q and wf-workflow-reporting-q.
+queues:
+  tenderUrl: ""
+  engineUrl: ""
+
+# The rebuild runner's lease and claim interval.
+rebuild:
+  leaseSeconds: 120
+  pollSeconds: 10
+
+shutdownGraceSeconds: 25
+
+# The Kubernetes Secret behind each file above. The API mounts database, the worker and the CronJob workerDatabase, the
+# migration Job migrationDatabase.
+secrets:
+  database: { secretName: tender-reporting-db-app }
+  workerDatabase: { secretName: tender-reporting-db-worker }
+  migrationDatabase: { secretName: tender-reporting-db-migration }
+
+# Other variables of the binaries (internal/config). An empty value is left unset, so the binary's default applies or its
+# required-variable check stops it naming the variable. APP_ENV is required.
+env:
+  SERVICE_NAME: tender-reporting
+  OBSERVABILITY_DOMAIN: tender_management
+  APP_ENV: ""
+  LOG_LEVEL: info
+  OTEL_TRACES_SAMPLER_ARG: "0.1"
+  AWS_REGION: ""
+  PG_BOUNCER_MODE: "true"
+  PG_STATEMENT_TIMEOUT: 5s
+  PG_ANALYTICS_STATEMENT_TIMEOUT: 15s
+  PG_LOCK_TIMEOUT: 2s
+  TENDER_TIMEOUT: 5s
+  ENGINE_TIMEOUT: 2s
+  TENDER_ACL_TIMEOUT: 250ms
+  CATALOG_TIMEOUT: 1s
+  REBUILD_ENGINE_PAGE_TIMEOUT: 5s
+
+# ServiceAccounts and their AWS role ARNs. tender-reporting serves the API, the worker and the CronJob;
+# tender-reporting-migrator serves the migration Job. An empty roleArn renders no IRSA annotation.
+serviceAccounts:
+  api:
+    name: tender-reporting
+    roleArn: ""
+  migrator:
+    name: tender-reporting-migrator
+    roleArn: ""
+
+# Scheduled workloads of LLD §7.1, each running `jobs <name>`. Schedules are UTC. intervalSeconds is pushed as
+# job_interval_seconds and sets startingDeadlineSeconds; staleAfterSeconds is pushed as job_stale_after_seconds.
+cronjobs:
+  inbox_prune:
+    schedule: "30 3 * * *"
+    suspend: false
+    activeDeadlineSeconds: 3600
+    staleAfterSeconds: 93600
+    intervalSeconds: 86400
+
+# Job and migration resource classes.
+jobResources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits: { cpu: 500m, memory: 256Mi }
+
+# Migration hook Job (LLD §8.1 item 4).
+migrations:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+
+# Mesh (LLD §6.2). enabled false (development without Istio) skips the AuthorizationPolicies, VirtualServices and
+# DestinationRules. Each caller is "<namespace>/<service account>"; the chart renders it as the mesh principal in the
+# AuthorizationPolicy and in the CALLER_* variable the handler compares.
+mesh:
+  enabled: true
+  trustDomain: cluster.local
+  callers:
+    gateway: ""
+    tenderDeparture: tender-app/tender-departure
+    operator: ""
+    metricsScraper: ""
+  # Peers: host and port for the VirtualService and DestinationRule, namespace and podLabel (its
+  # app.kubernetes.io/name) for the NetworkPolicy egress, and the workloads that call it: "api", "worker" or a job name.
+  peers:
+    - name: tender-service
+      host: tender-service.tender-app.svc.cluster.local
+      port: 8080
+      namespace: tender-app
+      podLabel: tender-service
+      workloads: [worker]
+    - name: workflow-engine
+      host: workflow-execution.workflow-app.svc.cluster.local
+      port: 8080
+      namespace: workflow-app
+      podLabel: workflow-execution
+      workloads: [api, worker]
+    - name: tender-acl
+      host: iam-tender-acl.iam.svc.cluster.local
+      port: 8080
+      namespace: iam
+      podLabel: iam-tender-acl
+      workloads: [api]
+    - name: catalog
+      host: iam-catalog-admin.iam.svc.cluster.local
+      port: 8080
+      namespace: iam
+      podLabel: iam-catalog-admin
+      workloads: [api]
+  outlier:
+    consecutive5xxErrors: 5
+    interval: 10s
+    baseEjectionTime: 30s
+    maxEjectionPercent: 100
+  connectionPool:
+    maxConcurrentRequests: 200
+    maxPendingRequests: 100
+
+# NetworkPolicy (LLD §6.2). A NetworkPolicy cannot name a host: the pooler, the database and the AWS endpoints (SQS and
+# STS) go through the CIDRs listed here.
+network:
+  egressCidrs:
+    database: []
+    databaseDirect: []
+    awsEndpoints: []
+  # Pod labels of each admitted caller, beside its namespace from mesh.callers.
+  callerPodLabels:
+    gateway: {}
+    tenderDeparture:
+      app.kubernetes.io/name: tender-departure
+    operator: {}
+    metricsScraper: {}
+  dns:
+    namespace: kube-system
+    podLabels:
+      k8s-app: kube-dns
+  istiod:
+    namespace: istio-system
+    podLabels:
+      app: istiod
+  traceCollector:
+    namespace: observability
+    podLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+  pushgateway:
+    namespace: monitoring
+    podLabels:
+      app.kubernetes.io/name: prometheus-pushgateway
+    port: 9091
+
+# Ships files/tender_reporting_alerts.yaml as a PrometheusRule.
+prometheusRule:
+  enabled: true
+  additionalLabels: {}
+
+# Scrapes the metrics port of the API and worker Deployments.
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels: {}
+
+# Pushgateway scrape: honor_labels and only series whose service label is tender-reporting.
+pushgatewayScrape:
+  enabled: true
+  interval: 30s
+  serviceLabels:
+    app.kubernetes.io/name: prometheus-pushgateway
+  port: http
+
+nodeSelector: {}
+tolerations: []

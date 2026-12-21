@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes are listed here, newest first. Versions follow `VERSIONING.md`.
+
+## Unreleased
+
+### Added
+
+- **Helm chart, alert rules and runbooks.** The chart in `deploy/helm/tender-reporting` ships the API and worker Deployments with their autoscalers and disruption budgets, the `inbox-prune` CronJob, the migration hook Job, the mesh policies for the gateway, the Tender departure job, the operator tooling and the metrics scraper, the network policies, and the PrometheusRule of the alert rules in `files/`. Every alert's `runbook_url` is a section of `docs/runbooks.md`. `make alerts-check` runs the promtool tests, then lints and renders the chart.
+- **Progress and workload views.** `GET /api/v1/tenders/{tender_id}/progress` serves a Tender's Deliverables with owner, due date, overdue flag, holder, step due date and Sections from the current generation, for a reader with standing on the Tender (a restricted Tender needs a view grant from the Tender ACL Service, and fails closed). `GET /api/v1/workload` serves the reader's own open tasks (listed by the Workflow Engine, mapped to Tenders through the read model; `503 WORKFLOW_ENGINE_UNAVAILABLE` while the engine is down) or, with `department_id`, a department's open tasks from the read model for its approvers, the Tender Admin and the Tenant Admin. The temporary `501` answer is removed with the last route that used it.
+- **Analytics reports.** `GET /api/v1/analytics/{report}` serves the pipeline, hit-rate, awarded-value, bid-cost, outcome-reasons and competitors reports from the tenant's current generation, for a Tender Admin, a Tenant Admin or a Contracts member. A group, currency or breakdown entry under three Tenders is suppressed for every reader, restricted Tenders without a grant are left out, and `base_total=true` adds a total in the tenant's base currency. The Tender ACL Service and Catalog clients, and `platform_dependency_request_seconds` on every peer call, come with them.
+- **Service skeleton (0.1.0).** Configuration per workload, the schema (read-model tables, `tenant_state`, a generation on every row, the roles `tr_migrator`, `tr_app`, `tr_worker`, `tr_system` and `tr_tenant_delete`, forced row-level security and the `claim_rebuild_requests` and `reporting_gauges` functions), the HTTP router with `/healthz`, `/readyz` and the gateway and mesh identity checks, problem responses, the service metrics, the peer health probe, and the four binaries `server`, `worker`, `jobs` and `migrate`. All six operations of `api/openapi.yaml` are listed in `NotBuilt` and answer 501 behind the identity chain. The consumers, the rebuild runner, the reports, the views, the tenant deletion and the inbox prune job are not built.
+- **Repository tooling.** The image, the CI workflows and their guard scripts, the local and blackbox stacks with their Hurl, Schemathesis and WireMock suites, and the documentation and Claude Code guides. The workflows keep the job names of the other Tender services, so the required checks and the dependency scan are the same.
+
+### Fixed
+
+- **A caller the mesh route does not admit now pages.** `TenderReportingCrossTenantViolation` reads `caller_not_admitted` beside `tenancy_violation` and names the event in its summary; the runbook gains the step for it.
+- **Readiness holds no longer on a hung peer.** `/readyz` reports a peer that has not answered within the one-second deadline as unavailable, whether or not its ping honours the context.

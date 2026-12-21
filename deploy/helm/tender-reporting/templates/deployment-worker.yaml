@@ -1,0 +1,29 @@
+{{- /*
+Worker Deployment tender-reporting-worker (LLD §7.1): the consumers of both queues and the rebuild runner. It holds the
+worker pool's credential only and serves the probes and the metrics port; the liveness probe fails when a consumer or the
+runner has not ticked for 90 seconds (LLD §8.1 item 1). The container is named tender-reporting-worker, which the restart
+alert matches.
+*/ -}}
+{{- $files := list (include "tr.file" (dict "root" . "name" "workerDatabase") | fromYaml) }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tender-reporting-worker
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+    {{- include "tr.workerSelector" . | nindent 4 }}
+spec:
+  {{- if le (int .Values.worker.replicas.max) (int .Values.worker.replicas.min) }}
+  replicas: {{ .Values.worker.replicas.min }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "tr.workerSelector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    {{- include "tr.deploymentPod" (dict "root" . "container" "tender-reporting-worker" "selector" (include "tr.workerSelector" .) "command" "/worker" "env" (include "tr.workerEnv" .) "files" $files "resources" .Values.worker.resources) | nindent 4 }}

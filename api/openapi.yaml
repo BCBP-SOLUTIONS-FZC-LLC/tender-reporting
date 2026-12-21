@@ -1,0 +1,1482 @@
+openapi: 3.0.3
+info:
+  title: Tender Reporting Service
+  version: 0.2.0
+  description: Analytics reports, the progress view and the workload view, served from a read model. Routes tagged
+    Internal are mesh-only.
+servers:
+- url: /
+security:
+- GatewayTenantContext: []
+  UserContext: []
+tags:
+- name: Analytics
+  description: Analytics reports.
+- name: Progress
+  description: A Tender's progress view.
+- name: Workload
+  description: The caller's or a department's open tasks.
+- name: Internal
+  description: Mesh-only routes.
+paths:
+  /api/v1/analytics/{report}:
+    get:
+      operationId: getReport
+      summary: Read an analytics report
+      tags:
+      - Analytics
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/DepartmentsHeader'
+      - $ref: '#/components/parameters/ReportPath'
+      - $ref: '#/components/parameters/FromQuery'
+      - $ref: '#/components/parameters/ToQuery'
+      - $ref: '#/components/parameters/ByQuery'
+      - $ref: '#/components/parameters/BaseTotalQuery'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - $ref: '#/components/schemas/PipelineReport'
+                - $ref: '#/components/schemas/HitRateReport'
+                - $ref: '#/components/schemas/AwardedValueReport'
+                - $ref: '#/components/schemas/BidCostReport'
+                - $ref: '#/components/schemas/OutcomeReasonsReport'
+                - $ref: '#/components/schemas/CompetitorsReport'
+                discriminator:
+                  propertyName: report
+                  mapping:
+                    pipeline: '#/components/schemas/PipelineReport'
+                    hit-rate: '#/components/schemas/HitRateReport'
+                    awarded-value: '#/components/schemas/AwardedValueReport'
+                    bid-cost: '#/components/schemas/BidCostReport'
+                    outcome-reasons: '#/components/schemas/OutcomeReasonsReport'
+                    competitors: '#/components/schemas/CompetitorsReport'
+        '400':
+          description: VALIDATION_FAILED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: ROLE_INSUFFICIENT
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: TENANT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE, DEPARTMENTS_UNAVAILABLE, TENDER_ACL_UNAVAILABLE, READ_MODEL_SEEDING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: Tender Admin, Tenant Admin (tenant_admin or tenant_owner), or a Contracts member
+  /api/v1/tenders/{tender_id}/progress:
+    get:
+      operationId: getProgress
+      summary: Read a Tender's progress view
+      tags:
+      - Progress
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/DepartmentsHeader'
+      - $ref: '#/components/parameters/TenderIdPath'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgressView'
+        '400':
+          description: VALIDATION_FAILED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: DENY_TENDER_ACL_INSUFFICIENT (the gateway's restricted overlay)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: TENDER_NOT_FOUND, TENANT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE, DEPARTMENTS_UNAVAILABLE, TENDER_ACL_UNAVAILABLE, READ_MODEL_SEEDING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: A member with standing on the Tender
+  /api/v1/workload:
+    get:
+      operationId: getWorkload
+      summary: Read the caller's or a department's open tasks
+      tags:
+      - Workload
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/DepartmentsHeader'
+      - $ref: '#/components/parameters/DepartmentQuery'
+      - $ref: '#/components/parameters/CursorQuery'
+      - $ref: '#/components/parameters/LimitQuery'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkloadPage'
+        '400':
+          description: VALIDATION_FAILED, INVALID_CURSOR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: ROLE_INSUFFICIENT (a department the caller may not read)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: TENANT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE, WORKFLOW_ENGINE_UNAVAILABLE, TENDER_ACL_UNAVAILABLE, READ_MODEL_SEEDING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: Any member, for their own tasks; with department_id, the department's approver, a Tender
+        Admin or a Tenant Admin
+  /api/v1/internal/tenants/{tenant_id}/read-model:
+    delete:
+      operationId: deleteReadModel
+      summary: Delete the tenant's read model
+      tags:
+      - Internal
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/TenantIdPath'
+      responses:
+        '204':
+          description: Deleted.
+        '400':
+          description: VALIDATION_FAILED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: ROLE_INSUFFICIENT, CALLER_NOT_ADMITTED, TENANT_PATH_MISMATCH
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE, with rows left after the 8 s budget; the repeat resumes
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: tender-app/tender-departure
+      security:
+      - InternalServiceAuth: []
+        GatewayTenantContext: []
+  /api/v1/internal/tenants/{tenant_id}/rebuild:
+    post:
+      operationId: startRebuild
+      summary: Start a rebuild of the tenant's read model
+      tags:
+      - Internal
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/TenantIdPath'
+      responses:
+        '202':
+          description: Requested; the worker's runner claims it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RebuildAccepted'
+        '400':
+          description: VALIDATION_FAILED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: ROLE_INSUFFICIENT, CALLER_NOT_ADMITTED, TENANT_PATH_MISMATCH
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: TENANT_DELETED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: The operator tooling (mesh.callers.operator)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RebuildRequest'
+      security:
+      - InternalServiceAuth: []
+        GatewayTenantContext: []
+    get:
+      operationId: getRebuild
+      summary: Read the tenant's read-model status
+      tags:
+      - Internal
+      parameters:
+      - $ref: '#/components/parameters/UserIdHeader'
+      - $ref: '#/components/parameters/TenantIdHeader'
+      - $ref: '#/components/parameters/TenantRolesHeader'
+      - $ref: '#/components/parameters/TenantIdPath'
+      responses:
+        '200':
+          description: OK.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RebuildStatus'
+        '400':
+          description: VALIDATION_FAILED
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: IDENTITY_MISSING
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: ROLE_INSUFFICIENT, CALLER_NOT_ADMITTED, TENANT_PATH_MISMATCH
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: TENANT_NOT_FOUND
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: SERVICE_UNAVAILABLE
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-allowed-callers: The operator tooling (mesh.callers.operator)
+      security:
+      - InternalServiceAuth: []
+        GatewayTenantContext: []
+components:
+  parameters:
+    UserIdHeader:
+      name: x-user-id
+      in: header
+      required: true
+      schema:
+        type: string
+      description: The caller.
+    TenantIdHeader:
+      name: x-tenant-id
+      in: header
+      required: true
+      schema:
+        type: string
+      description: The tenant.
+    TenantRolesHeader:
+      name: x-tenant-roles
+      in: header
+      required: true
+      schema:
+        type: string
+      description: Tenant roles.
+    DepartmentsHeader:
+      name: x-departments
+      in: header
+      required: false
+      schema:
+        type: string
+      description: Departments with levels.
+    TenantIdPath:
+      name: tenant_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: The tenant.
+    TenderIdPath:
+      name: tender_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: The Tender.
+    ReportPath:
+      name: report
+      in: path
+      required: true
+      schema:
+        type: string
+        enum:
+        - pipeline
+        - hit-rate
+        - awarded-value
+        - bid-cost
+        - outcome-reasons
+        - competitors
+      description: The report.
+    FromQuery:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+      description: Start of the period; required on every report except pipeline, which takes neither from nor to.
+    ToQuery:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+      description: End of the period; required on every report except pipeline, which takes neither from nor to.
+    ByQuery:
+      name: by
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+        - client
+        - sector
+        - region
+        - all
+        default: all
+      description: Grouping for hit-rate, awarded-value and bid-cost; the other reports refuse it.
+    BaseTotalQuery:
+      name: base_total
+      in: query
+      required: false
+      schema:
+        type: boolean
+        default: false
+      description: 'pipeline, awarded-value and bid-cost: also return each group''s total in the tenant''s base
+        currency; the other reports refuse it.'
+    DepartmentQuery:
+      name: department_id
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: List the department's open tasks instead of the caller's; for its approver, a Tender Admin or
+        a Tenant Admin.
+    CursorQuery:
+      name: cursor
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 1024
+      description: Opaque cursor from next_cursor.
+    LimitQuery:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+      description: Page size.
+  schemas:
+    MoneyEntry:
+      type: object
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 currency.
+        amount:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - currency
+      description: A sum in one currency.
+    CostEntry:
+      type: object
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 currency.
+        total:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        average:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - currency
+      description: Bid cost in one currency.
+    PriceEntry:
+      type: object
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 currency.
+        lowest:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        highest:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        median:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - currency
+      description: Competitor prices in one currency.
+    BaseTotal:
+      type: object
+      properties:
+        amount:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Sum of the converted currency entries, in base_currency, rounded half-even after the sum.
+        unconverted_currencies:
+          type: array
+          items:
+            type: string
+            pattern: ^[A-Z]{3}$
+            description: ISO 4217 currency.
+          description: Currencies with no rate, left out of the amount.
+        excluded_suppressed:
+          type: boolean
+          description: True when a suppressed currency entry was left out of the amount.
+      additionalProperties: false
+      required:
+      - amount
+      - unconverted_currencies
+      - excluded_suppressed
+      description: The group's money figures converted into the tenant's base currency.
+    RateUsed:
+      type: object
+      properties:
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 currency.
+        rate:
+          type: string
+          pattern: ^[0-9]{1,12}(\.[0-9]{1,10})?$
+          description: Base-currency value of one unit of the currency.
+        as_of:
+          type: string
+          format: date
+          description: The rate's date.
+      additionalProperties: false
+      required:
+      - currency
+      - rate
+      - as_of
+      description: A rate used for the base-currency totals.
+    HeldFromEntry:
+      type: object
+      properties:
+        state:
+          type: string
+          description: The state the Tenders were held from.
+        count:
+          type: integer
+          description: Tenders.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - state
+      description: On hold Tenders held from one state.
+    CapacityUsed:
+      type: object
+      properties:
+        count:
+          type: integer
+          description: Active Tenders plus On hold Tenders held from Active.
+        suppressed:
+          type: boolean
+          description: True when the count is below 3, or when the Active group or the held-from-Active entry is
+            suppressed; the count is left out.
+      additionalProperties: false
+      description: The bid capacity in use, as the subscription limit counts it.
+    CategoryEntry:
+      type: object
+      properties:
+        category:
+          type: string
+          description: The tenant's bid cost category key.
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: ISO 4217 currency.
+        total:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Decimal amount with two places.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - category
+      - currency
+      description: One bid cost category in one currency.
+    PipelineGroup:
+      type: object
+      properties:
+        state:
+          type: string
+          enum:
+          - received
+          - assessing
+          - active
+          - submitted
+          - won
+          - on_hold
+          description: Tender state.
+        count:
+          type: integer
+          description: Tenders.
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoneyEntry'
+          description: Estimated value per currency.
+        held_from:
+          type: array
+          items:
+            $ref: '#/components/schemas/HeldFromEntry'
+          description: 'On the on_hold group only: its Tenders by the state each was held from; every entry is suppressed
+            when any counts fewer than 3 Tenders.'
+        base_total:
+          allOf:
+          - $ref: '#/components/schemas/BaseTotal'
+          nullable: true
+          type: object
+          description: Present with base_total=true; null when the tenant has no base currency.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - state
+      description: One group of the pipeline report.
+    PipelineReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - pipeline
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        base_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The tenant's base currency; present with base_total=true, null when none is set.
+          nullable: true
+        rates_used:
+          type: array
+          items:
+            $ref: '#/components/schemas/RateUsed'
+          description: 'Present with base_total=true: the rates used.'
+        capacity_used:
+          $ref: '#/components/schemas/CapacityUsed'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/PipelineGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      - capacity_used
+      description: Live Tenders by state.
+    HitRateGroup:
+      type: object
+      properties:
+        client_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The client; null for none.
+        sector:
+          type: string
+          description: Sector code; null for none.
+          nullable: true
+        region:
+          type: string
+          description: Region code; null for none.
+          nullable: true
+        submitted:
+          type: integer
+          description: Tenders submitted in the period.
+        won:
+          type: integer
+          description: Won or contracted.
+        lost:
+          type: integer
+          description: Lost, or withdrawn by the company, after submission.
+        withdrawn_by_counterparty:
+          type: integer
+          description: Withdrawn by the counterparty; left out of the rate.
+        lapsed:
+          type: integer
+          description: Lapsed; left out of the rate.
+        awaiting:
+          type: integer
+          description: Submitted with no final outcome.
+        rate:
+          type: number
+          description: won / (won + lost), rounded to four places; null when both are 0.
+          nullable: true
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      description: One group of the hit-rate report.
+    HitRateReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - hit-rate
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/HitRateGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      description: Hit rate over a period.
+    AwardedValueGroup:
+      type: object
+      properties:
+        client_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The client; null for none.
+        sector:
+          type: string
+          description: Sector code; null for none.
+          nullable: true
+        region:
+          type: string
+          description: Region code; null for none.
+          nullable: true
+        count:
+          type: integer
+          description: Won or contracted Tenders.
+        values:
+          type: array
+          items:
+            $ref: '#/components/schemas/MoneyEntry'
+          description: Awarded value per currency.
+        base_total:
+          allOf:
+          - $ref: '#/components/schemas/BaseTotal'
+          nullable: true
+          type: object
+          description: Present with base_total=true; null when the tenant has no base currency.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      description: One group of the awarded-value report.
+    AwardedValueReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - awarded-value
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        base_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The tenant's base currency; present with base_total=true, null when none is set.
+          nullable: true
+        rates_used:
+          type: array
+          items:
+            $ref: '#/components/schemas/RateUsed'
+          description: 'Present with base_total=true: the rates used.'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/AwardedValueGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      description: Awarded value over a period.
+    BidCostGroup:
+      type: object
+      properties:
+        client_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The client; null for none.
+        sector:
+          type: string
+          description: Sector code; null for none.
+          nullable: true
+        region:
+          type: string
+          description: Region code; null for none.
+          nullable: true
+        count:
+          type: integer
+          description: Tenders with a bid cost.
+        hours_total:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Hours summed, two places. Left out when only 1 or 2 Tenders give hours.
+        hours_average:
+          type: string
+          pattern: ^-?[0-9]{1,16}\.[0-9]{2}$
+          description: Average hours per Tender, two places, rounded half-even. Left out when only 1 or 2 Tenders
+            give hours.
+        amounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/CostEntry'
+          description: Bid cost per currency.
+        categories:
+          type: array
+          items:
+            $ref: '#/components/schemas/CategoryEntry'
+          description: Each category's amount per currency, ordered by category then currency. Within a currency,
+            every entry is suppressed when any counts fewer than 3 Tenders, or the currency entry is suppressed.
+        base_total:
+          allOf:
+          - $ref: '#/components/schemas/BaseTotal'
+          nullable: true
+          type: object
+          description: Present with base_total=true; null when the tenant has no base currency.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      description: One group of the bid-cost report.
+    BidCostReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - bid-cost
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        base_currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+          description: The tenant's base currency; present with base_total=true, null when none is set.
+          nullable: true
+        rates_used:
+          type: array
+          items:
+            $ref: '#/components/schemas/RateUsed'
+          description: 'Present with base_total=true: the rates used.'
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/BidCostGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      description: Bid cost over a period.
+    OutcomeReasonsGroup:
+      type: object
+      properties:
+        final_state:
+          type: string
+          enum:
+          - lost
+          - declined
+          description: Final state.
+        reason_category:
+          type: string
+          description: Reason category; null when none was recorded.
+          nullable: true
+        count:
+          type: integer
+          description: Tenders.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - final_state
+      description: One group of the outcome-reasons report.
+    OutcomeReasonsReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - outcome-reasons
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/OutcomeReasonsGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      description: Losses and declines by reason.
+    CompetitorsGroup:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Competitor name, trimmed.
+        appearances:
+          type: integer
+          description: Outcome records naming the competitor.
+        prices:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceEntry'
+          description: Prices per currency.
+        suppressed:
+          type: boolean
+          description: True when the entry counts fewer than 3 Tenders; its figures are left out.
+      additionalProperties: false
+      required:
+      - name
+      description: One group of the competitors report.
+    CompetitorsReport:
+      type: object
+      properties:
+        report:
+          type: string
+          enum:
+          - competitors
+          description: The report.
+        from:
+          type: string
+          format: date
+          description: Start of the period, inclusive.
+          nullable: true
+        to:
+          type: string
+          format: date
+          description: End of the period, inclusive.
+          nullable: true
+        by:
+          type: string
+          enum:
+          - client
+          - sector
+          - region
+          - all
+          description: The grouping.
+          nullable: true
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompetitorsGroup'
+          description: The groups, ordered by key.
+      additionalProperties: false
+      required:
+      - report
+      - as_of
+      - groups
+      description: Competitors and their prices.
+    Holder:
+      type: object
+      properties:
+        lead_user_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The lead of a multi-assignee task.
+        assignee_user_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Holders of the open task.
+      additionalProperties: false
+      required:
+      - assignee_user_ids
+      description: Who holds the Deliverable's open task.
+    ProgressSection:
+      type: object
+      properties:
+        section_id:
+          type: string
+          format: uuid
+          description: The Section.
+        section_state:
+          type: string
+          description: Its state.
+      additionalProperties: false
+      required:
+      - section_id
+      - section_state
+      description: A Section of the Deliverable.
+    ProgressDeliverable:
+      type: object
+      properties:
+        deliverable_id:
+          type: string
+          format: uuid
+          description: The Deliverable.
+        deliverable_key:
+          type: string
+          description: Its key in the Domain Profile.
+          nullable: true
+        owning_department_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Owning department.
+        contributing_department_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: Contributing departments.
+        state:
+          type: string
+          description: Deliverable state.
+        owner_user_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The person responsible for the whole Deliverable; null when not set.
+        due_at:
+          type: string
+          format: date-time
+          description: The Deliverable's own due date; null when not set.
+          nullable: true
+        overdue:
+          type: boolean
+          description: True when due_at has passed and the state is neither approved nor abandoned.
+        holder:
+          allOf:
+          - $ref: '#/components/schemas/Holder'
+          nullable: true
+          type: object
+          description: Null when no task is open.
+        step_due_at:
+          type: string
+          format: date-time
+          description: Due time of the open task.
+          nullable: true
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressSection'
+          description: Its Sections.
+      additionalProperties: false
+      required:
+      - deliverable_id
+      - contributing_department_ids
+      - state
+      - overdue
+      - sections
+      description: A Deliverable in the progress view.
+    ProgressView:
+      type: object
+      properties:
+        tender_id:
+          type: string
+          format: uuid
+          description: The Tender.
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        deliverables:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressDeliverable'
+          description: Ordered by deliverable_key.
+      additionalProperties: false
+      required:
+      - tender_id
+      - as_of
+      - deliverables
+      description: A Tender's progress view.
+    WorkloadItem:
+      type: object
+      properties:
+        task_id:
+          type: string
+          format: uuid
+          description: The task.
+        tender_id:
+          type: string
+          format: uuid
+          description: Its Tender.
+        deliverable_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Its Deliverable; null for a Stage step or a Deliverable not yet known.
+        node_key:
+          type: string
+          description: Workflow node.
+        department_id:
+          type: string
+          format: uuid
+          description: Task department.
+        status:
+          type: string
+          enum:
+          - READY
+          - IN_PROGRESS
+          description: Task status; null in a department's list.
+          nullable: true
+        due_at:
+          type: string
+          format: date-time
+          description: Due time.
+          nullable: true
+        assignee_user_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          description: 'In a department''s list only: the task''s holders.'
+        lead_user_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: 'In a department''s list only: the lead of a multi-assignee task.'
+      additionalProperties: false
+      required:
+      - task_id
+      - tender_id
+      - node_key
+      - department_id
+      - status
+      description: An open task of the reader, or of a department.
+    WorkloadPage:
+      type: object
+      properties:
+        as_of:
+          type: string
+          format: date-time
+          description: Time of the newest event applied to the read model.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkloadItem'
+          description: Ordered by due_at (none last), then task_id.
+        next_cursor:
+          type: string
+          description: Cursor of the next page; null on the last.
+          nullable: true
+        truncated:
+          type: boolean
+          description: True when the list holds more than 500 open tasks.
+      additionalProperties: false
+      required:
+      - as_of
+      - items
+      - next_cursor
+      - truncated
+      description: A page of open tasks.
+    RebuildRequest:
+      type: object
+      properties:
+        cutoff:
+          type: string
+          format: date-time
+          description: Completion time of a Tender restore; events sent before it are dropped.
+      additionalProperties: false
+      description: Starts a rebuild.
+    RebuildAccepted:
+      type: object
+      properties:
+        next_generation:
+          type: integer
+          description: The generation the rebuild will build.
+      additionalProperties: false
+      required:
+      - next_generation
+      description: A rebuild is requested; the worker's runner claims it.
+    RebuildStatus:
+      type: object
+      properties:
+        current_generation:
+          type: integer
+          description: The generation readers read.
+        seeded_at:
+          type: string
+          format: date-time
+          description: When the first rebuild flipped; null while seeding.
+          nullable: true
+        rebuilding_generation:
+          type: integer
+          description: Set during a rebuild.
+          nullable: true
+        rebuild_requested_at:
+          type: string
+          format: date-time
+          description: A requested rebuild not yet claimed.
+          nullable: true
+        rebuild_lease_until:
+          type: string
+          format: date-time
+          description: The rebuild lease.
+          nullable: true
+        restore_cutoff:
+          type: string
+          format: date-time
+          description: The last Tender restore cutoff.
+          nullable: true
+        last_applied_at:
+          type: string
+          format: date-time
+          description: Newest event applied.
+          nullable: true
+        deleted_at:
+          type: string
+          format: date-time
+          description: When the read model was deleted.
+          nullable: true
+      additionalProperties: false
+      required:
+      - current_generation
+      description: The tenant's read-model status.
+    Problem:
+      type: object
+      description: RFC 9457 problem document of the platform HTTP library.
+      properties:
+        type:
+          type: string
+          description: Problem type URI.
+        title:
+          type: string
+          description: Short summary.
+        status:
+          type: integer
+          description: HTTP status.
+        detail:
+          type: string
+          description: Explanation.
+        instance:
+          type: string
+          description: The request path.
+        traceId:
+          type: string
+          description: Trace id.
+        errorCode:
+          type: string
+          description: Machine-readable code.
+        tenantId:
+          type: string
+          description: The tenant.
+        timestamp:
+          type: string
+          format: date-time
+          description: When the error happened.
+        validationErrors:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          description: Field errors.
+      required:
+      - type
+      - title
+      - status
+      - errorCode
+  securitySchemes:
+    GatewayTenantContext:
+      type: apiKey
+      in: header
+      name: x-tenant-id
+      description: Tenant id injected by the gateway.
+    UserContext:
+      type: apiKey
+      in: header
+      name: x-user-id
+      description: Acting user id injected by the gateway.
+    InternalServiceAuth:
+      type: apiKey
+      in: header
+      name: x-tenant-roles
+      description: iam-system for a system caller on the mesh.

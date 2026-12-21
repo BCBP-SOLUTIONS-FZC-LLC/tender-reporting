@@ -1,0 +1,9 @@
+{
+  "mappings": [
+    {
+      "name": "tender-acl: liveness, which /readyz reports and never waits on",
+      "request": { "method": "GET", "urlPath": "/tender-acl/healthz" },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "status": "ok" } }
+    }
+  ]
+}

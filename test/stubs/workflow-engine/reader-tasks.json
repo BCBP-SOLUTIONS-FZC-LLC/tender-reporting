@@ -1,0 +1,38 @@
+{
+  "mappings": [
+    {
+      "name": "workflow-engine: a reader's own READY tasks (LLD §4.6), the open task of the seeded Tender and one task the read model does not hold",
+      "request": {
+        "method": "GET",
+        "urlPath": "/workflow-engine/api/v1/tasks",
+        "queryParameters": { "status": { "equalTo": "READY" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": {
+          "items": [
+            {
+              "id": "0198c0a2-0000-7000-8000-00000000a101", "workflow_instance_id": "0198c0a2-0000-7000-8000-00000000a301", "node_key": "prepare",
+              "department_id": "0198c0a2-0000-7000-8000-0000000000c1", "status": "READY", "due_at": "2100-01-01T09:00:00Z", "assignee_count": 1, "assignments": []
+            },
+            {
+              "id": "0198c0a2-0000-7000-8000-00000000a1ff", "workflow_instance_id": "0198c0a2-0000-7000-8000-00000000a302", "node_key": "other",
+              "department_id": "0198c0a2-0000-7000-8000-0000000000c1", "status": "READY", "due_at": null, "assignee_count": 1, "assignments": []
+            }
+          ],
+          "next_cursor": null
+        }
+      }
+    },
+    {
+      "name": "workflow-engine: a reader's own IN_PROGRESS tasks, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPath": "/workflow-engine/api/v1/tasks",
+        "queryParameters": { "status": { "equalTo": "IN_PROGRESS" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "items": [], "next_cursor": null } }
+    }
+  ]
+}

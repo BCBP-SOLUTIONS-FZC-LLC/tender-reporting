@@ -1,0 +1,22 @@
+{
+  "mappings": [
+    {
+      "name": "workflow-engine: internal task list, READY tasks of the rebuild (LLD §7.3), one empty page",
+      "request": {
+        "method": "GET",
+        "urlPath": "/workflow-engine/api/v1/internal/tasks",
+        "queryParameters": { "status": { "equalTo": "READY" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "workflow-engine: internal task list, IN_PROGRESS tasks of the rebuild, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPath": "/workflow-engine/api/v1/internal/tasks",
+        "queryParameters": { "status": { "equalTo": "IN_PROGRESS" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "items": [], "next_cursor": null } }
+    }
+  ]
+}

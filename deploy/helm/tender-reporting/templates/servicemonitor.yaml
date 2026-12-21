@@ -1,0 +1,55 @@
+{{- if .Values.serviceMonitor.enabled }}
+# Scrape of the metrics port of the API and worker Services. CronJobs serve no /metrics; they push to the Pushgateway.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: tender-reporting
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tender-reporting
+      app.kubernetes.io/part-of: tender-reporting
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [api, worker]
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.serviceMonitor.scrapeTimeout }}
+{{- end }}
+{{- if .Values.pushgatewayScrape.enabled }}
+---
+# Pushgateway scrape: honor_labels keeps the pushed labels, and only series whose service label is tender-reporting are
+# kept.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: tender-reporting-pushgateway
+  labels:
+    {{- include "tr.commonLabels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.additionalLabels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Values.network.pushgateway.namespace | quote }}]
+  selector:
+    matchLabels:
+      {{- toYaml .Values.pushgatewayScrape.serviceLabels | nindent 6 }}
+  endpoints:
+    - port: {{ .Values.pushgatewayScrape.port }}
+      path: /metrics
+      interval: {{ .Values.pushgatewayScrape.interval }}
+      honorLabels: true
+      metricRelabelings:
+        - sourceLabels: [service]
+          regex: tender-reporting
+          action: keep
+{{- end }}

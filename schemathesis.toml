@@ -1,0 +1,88 @@
+# Schemathesis over api/openapi.yaml against the blackbox stack: make schemathesis (test/schemathesis/run.sh). The run
+# script sets the identity of a fresh tenant and limits the run to the built operations: those of the spec less
+# NotBuilt in internal/adapter/inbound/http/routes.go. While every operation is NotBuilt only the probes run.
+seed = 20261220
+workers = 1
+base-url = "${BLACKBOX_URL}"
+hooks = "test/schemathesis/hooks.py"
+# Failures recorded as findings (the spec looser than the code, or a status the spec leaves out). Each entry names its
+# reason; a new failure fails the run.
+baseline = "test/schemathesis/baseline.json"
+
+# The gateway's identity headers: a Tender Admin and Tenant Admin of the run's tenant, with the departments the
+# run grants.
+headers = { "x-tenant-id" = "${ST_TENANT}", "x-user-id" = "${ST_USER}", "x-tenant-roles" = "tender_admin,tenant_admin", "x-departments" = "${ST_DEPARTMENTS}" }
+
+[generation]
+max-examples = 25
+# No example database: every run generates from the seed alone, locally and in CI.
+database = "none"
+
+[phases.examples]
+enabled = true
+
+[phases.coverage]
+enabled = true
+
+[phases.fuzzing]
+enabled = true
+
+[phases.stateful]
+enabled = true
+max-steps = 10
+
+[checks]
+not_a_server_error.enabled = true
+status_code_conformance.enabled = true
+content_type_conformance.enabled = true
+response_schema_conformance.enabled = true
+response_headers_conformance.enabled = true
+negative_data_rejection.enabled = true
+negative_data_rejection.expected-statuses = ["400", "401", "403", "404", "405", "406", "409", "413", "415", "422", "428", "429", "5xx"]
+positive_data_acceptance.enabled = true
+# The run's identity headers are set on every request, so a case that drops one is sent with it again; the Hurl suite
+# checks each missing identity header.
+missing_required_header.enabled = false
+unsupported_method.enabled = true
+use_after_free.enabled = true
+ensure_resource_availability.enabled = true
+# The run sends the gateway's identity on every request, so an unauthenticated variant is the identity middleware's
+# refusal, which the Hurl suite checks.
+ignored_auth.enabled = false
+
+# The mesh operations (LLD §4.7, §6.2): the system identity, the principal each admits, and the tenant of the path as
+# the tenant of the identity. The read model deletion has a tenant of its own, which it closes.
+[[operations]]
+include-name = ["POST /api/v1/internal/tenants/{tenant_id}/rebuild", "GET /api/v1/internal/tenants/{tenant_id}/rebuild"]
+headers = { "x-tenant-id" = "${ST_TENANT}", "x-user-id" = "iam-system", "x-tenant-roles" = "iam-system", "x-forwarded-client-cert" = "${ST_XFCC_OPERATOR}" }
+parameters = { "tenant_id" = "${ST_TENANT}" }
+
+[[operations]]
+include-name = ["DELETE /api/v1/internal/tenants/{tenant_id}/read-model"]
+headers = { "x-tenant-id" = "${ST_DEPARTURE_TENANT}", "x-user-id" = "iam-system", "x-tenant-roles" = "iam-system", "x-forwarded-client-cert" = "${ST_XFCC_TENDER_DEPARTURE}" }
+parameters = { "tenant_id" = "${ST_DEPARTURE_TENANT}" }
+
+# The reports read the tenant whose read model scripts/blackbox-seed.sql filled; a tenant with none answers 503
+# READ_MODEL_SEEDING, which the Hurl suite checks.
+[[operations]]
+include-name = ["GET /api/v1/analytics/{report}"]
+headers = { "x-tenant-id" = "${ST_SEEDED_TENANT}", "x-user-id" = "${ST_USER}", "x-tenant-roles" = "tender_admin,tenant_admin", "x-departments" = "${ST_DEPARTMENTS}" }
+
+# The progress view and the workload read the seeded tenant too. A cursor is opaque to the schema, so a schema-valid string
+# that is not one this service issued answers 400 INVALID_CURSOR (LLD §4.6); the workload lists 400 as accepted for that.
+[[operations]]
+include-name = ["GET /api/v1/tenders/{tender_id}/progress"]
+headers = { "x-tenant-id" = "${ST_SEEDED_TENANT}", "x-user-id" = "${ST_USER}", "x-tenant-roles" = "tender_admin,tenant_admin", "x-departments" = "${ST_DEPARTMENTS}" }
+
+[[operations]]
+include-name = ["GET /api/v1/workload"]
+headers = { "x-tenant-id" = "${ST_SEEDED_TENANT}", "x-user-id" = "${ST_USER}", "x-tenant-roles" = "tender_admin,tenant_admin", "x-departments" = "${ST_DEPARTMENTS}" }
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "429", "5xx"]
+
+# Expected statuses per operation. The default list of positive_data_acceptance is 2xx, 3xx, 401, 403, 404, 409, 429
+# and 5xx. A rule of the domain that no schema states answers 422 or 400; list the operation here with the status in
+# an [[operations]] block, for example:
+#
+#   [[operations]]
+#   include-name = ["GET /api/v1/analytics/{report}"]
+#   checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "401", "403", "404", "409", "422", "429", "5xx"]

@@ -1,0 +1,56 @@
+# Development overlay. Merge after values.yaml:
+#   helm upgrade --install tender-reporting deploy/helm/tender-reporting -n tender-app \
+#     -f values.yaml -f values-dev.yaml --set image.digest=sha256:...
+# One replica of each Deployment and no disruption budget. Values marked "confirm" are placeholders until the
+# environment's owners supply them.
+
+api:
+  replicas: { min: 1, max: 1 }
+worker:
+  replicas: { min: 1, max: 1 }
+  pdb:
+    minAvailable: 0
+pdb:
+  minAvailable: 0
+
+env:
+  APP_ENV: dev
+  LOG_LEVEL: debug
+  OTEL_TRACES_SAMPLER_ARG: "1.0"
+  AWS_REGION: ap-south-1
+
+tender:
+  baseUrl: http://tender-service.tender-app.svc.cluster.local:8080
+engine:
+  baseUrl: http://workflow-execution.workflow-app.svc.cluster.local:8080
+tenderAcl:
+  baseUrl: http://iam-tender-acl.iam.svc.cluster.local:8080
+catalog:
+  baseUrl: http://iam-catalog-admin.iam.svc.cluster.local:8080
+pushgateway:
+  url: http://prometheus-pushgateway.monitoring.svc.cluster.local:9091
+otel:
+  endpoint: http://otel-collector.observability.svc.cluster.local:4317
+queues:
+  tenderUrl: https://sqs.ap-south-1.amazonaws.com/000000000000/tender-reporting-q            # confirm account
+  engineUrl: https://sqs.ap-south-1.amazonaws.com/000000000000/wf-workflow-reporting-q       # confirm account
+
+serviceAccounts:
+  api: { roleArn: "arn:aws:iam::000000000000:role/tender-reporting-dev" }                # confirm account
+  migrator: { roleArn: "arn:aws:iam::000000000000:role/tender-reporting-migrator-dev" }
+
+mesh:
+  callers:
+    gateway: gateway/envoy-gateway                 # confirm
+    operator: operator/operator-tooling            # confirm
+    metricsScraper: monitoring/prometheus          # confirm
+
+network:
+  egressCidrs:
+    database: ["10.10.0.0/24"]         # confirm: pooler subnet
+    databaseDirect: ["10.10.0.0/24"]   # confirm: the database's direct address, migration Job only
+    awsEndpoints: ["10.10.2.0/24"]     # confirm: VPC endpoints of SQS and STS
+  callerPodLabels:
+    gateway: { app.kubernetes.io/name: envoy }
+    operator: { app.kubernetes.io/name: operator-tooling }
+    metricsScraper: { app.kubernetes.io/name: prometheus }

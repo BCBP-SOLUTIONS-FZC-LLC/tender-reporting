@@ -1,0 +1,9 @@
+{
+  "mappings": [
+    {
+      "name": "workflow-engine: liveness, which /readyz reports and never waits on",
+      "request": { "method": "GET", "urlPath": "/workflow-engine/healthz" },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "status": "ok" } }
+    }
+  ]
+}

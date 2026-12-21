@@ -1,0 +1,62 @@
+{
+  "mappings": [
+    {
+      "name": "tender-service: reporting export, tender kind (LLD §7.3), one empty page",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "tender" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "kind": "tender", "as_of": "2026-12-01T10:00:00Z", "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "tender-service: reporting export, deliverable kind, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "deliverable" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "kind": "deliverable", "as_of": "2026-12-01T10:00:00Z", "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "tender-service: reporting export, section kind, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "section" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "kind": "section", "as_of": "2026-12-01T10:00:00Z", "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "tender-service: reporting export, record kind, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "record" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "kind": "record", "as_of": "2026-12-01T10:00:00Z", "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "tender-service: reporting export, outcome kind, one empty page",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "outcome" } }
+      },
+      "response": { "status": 200, "headers": { "Content-Type": "application/json" }, "jsonBody": { "kind": "outcome", "as_of": "2026-12-01T10:00:00Z", "items": [], "next_cursor": null } }
+    },
+    {
+      "name": "tender-service: reporting export, exchange_rates kind, the tenant's one settings item",
+      "request": {
+        "method": "GET",
+        "urlPathPattern": "/tender-service/api/v1/internal/tenants/[0-9a-f-]{36}/reporting-export",
+        "queryParameters": { "kind": { "equalTo": "exchange_rates" } }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json" },
+        "jsonBody": { "kind": "exchange_rates", "as_of": "2026-12-01T10:00:00Z", "items": [{ "base_currency": null, "rates": [], "settings_version": 0 }], "next_cursor": null }
+      }
+    }
+  ]
+}

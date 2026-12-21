@@ -1,0 +1,145 @@
+version: 3
+workdir: .
+
+allow:
+  depOnAnyVendor: true
+  # Deep scan follows method calls through the composition root and flags every wire (cmd passing an outbound
+  # adapter to a service constructor) as a cross-layer dependency. Import-level checks only.
+  deepScan: false
+
+exclude:
+  - test
+  - scripts
+  - deploy
+  - docs
+  - .claude
+
+excludeFiles:
+  - '.*_test\.go$'
+
+# One module (LLD §7.1): the domain, the ports, the services, the inbound HTTP and event adapters and one component
+# per outbound adapter. internal/core/service does not exist until the stages that build it; the component stays
+# declared so the rules apply the day it appears (arch-lint.sh tolerates the empty match).
+
+components:
+  domain:
+    in: internal/core/domain/**
+  port:
+    in: internal/core/port
+  service:
+    in: internal/core/service/**
+  config:
+    in: internal/config
+  apispec:
+    in: api
+  http:
+    in: internal/adapter/inbound/http
+  events:
+    in: internal/adapter/inbound/events
+  peer:
+    in: internal/adapter/outbound/peer
+  metrics:
+    in: internal/adapter/outbound/metrics
+  tender_export:
+    in: internal/adapter/outbound/tender
+  engine_tasks:
+    in: internal/adapter/outbound/engine
+  tender_acl:
+    in: internal/adapter/outbound/tenderacl
+  catalog:
+    in: internal/adapter/outbound/catalog
+  pg:
+    in: internal/adapter/outbound/postgres
+  pg_repo:
+    in: internal/adapter/outbound/postgres/**
+  mocks:
+    in: internal/core/port/mocks
+  migrations:
+    in: db/migrations
+  boot:
+    in: cmd/internal/**
+  cmd:
+    in: cmd/**
+
+commonComponents:
+  - domain
+
+deps:
+  domain:
+    anyVendorDeps: true
+  port:
+    anyVendorDeps: true
+  service:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+      - service
+  config:
+    anyVendorDeps: true
+  apispec:
+    anyVendorDeps: true
+  http:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+      - service
+      - apispec
+  events:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+      - service
+  peer:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+  metrics:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+  tender_export:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  engine_tasks:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  tender_acl:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  catalog:
+    anyVendorDeps: true
+    mayDependOn:
+      - peer
+      - port
+  pg:
+    anyVendorDeps: true
+    mayDependOn:
+      - config
+      - port
+  pg_repo:
+    anyVendorDeps: true
+    mayDependOn:
+      - pg
+      - pg_repo
+      - port
+  mocks:
+    anyVendorDeps: true
+    mayDependOn:
+      - port
+  migrations:
+    anyVendorDeps: true
+  boot:
+    anyVendorDeps: true
+    mayDependOn:
+      - config
+      - metrics
+      - port
+  cmd:
+    anyProjectDeps: true
+    anyVendorDeps: true

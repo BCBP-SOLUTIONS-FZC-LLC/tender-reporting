@@ -1,0 +1,426 @@
+# Unit tests of tender_reporting_alerts.yaml.
+# Run: promtool test rules tender_reporting_alerts_test.yaml
+rule_files:
+- tender_reporting_alerts.yaml
+evaluation_interval: 1m
+tests:
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="tenancy_violation"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        event: tenancy_violation
+        severity: page
+      exp_annotations:
+        summary: 'A security event was refused: tenancy_violation'
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tenancy-violation
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="caller_not_admitted"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        event: caller_not_admitted
+        severity: page
+      exp_annotations:
+        summary: 'A security event was refused: caller_not_admitted'
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tenancy-violation
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="tenancy_violation"}
+    values: '0x5'
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_security_events_total{domain="tender_management", service="tender-reporting", environment="prod", event="other_event"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCrossTenantViolation
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="tender-acl", outcome="error"}
+    values: 0+10x40
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="tender-acl", outcome="ok"}
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingTenderAclDegraded
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        dependency: tender-acl
+        severity: ticket
+      exp_annotations:
+        summary: More than half of the TAC-5 calls fail
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#tender-acl
+- interval: 1m
+  input_series:
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="tender-acl", outcome="error"}
+    values: '0x40'
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="tender-acl", outcome="ok"}
+    values: '0x40'
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingTenderAclDegraded
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="workflow-engine", outcome="error"}
+    values: 0+10x40
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="workflow-engine", outcome="ok"}
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingEngineDegraded
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        dependency: workflow-engine
+        severity: ticket
+      exp_annotations:
+        summary: More than half of the Workflow Engine calls fail
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#engine
+- interval: 1m
+  input_series:
+  - series: platform_dlq_depth{domain="tender_management", service="tender-reporting", environment="prod", queue="tender-reporting-q-dlq"}
+    values: 1x10
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: TenderReportingDeadLetters
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        queue: tender-reporting-q-dlq
+        severity: ticket
+      exp_annotations:
+        summary: Messages wait in the dead-letter queue of tender-reporting-q-dlq
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#dead-letters
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_rebuild_failures_total{domain="tender_management", service="tender-reporting", environment="prod"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingRebuildFailing
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: A rebuild of a tenant's read model failed in the last hour
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#rebuild
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_oldest_seeding_age_seconds{domain="tender_management", service="tender-reporting", environment="prod"}
+    values: 2000x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingSeedingSlow
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: The oldest seeding tenant has been seeding for 30 minutes
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#rebuild
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_oldest_seeding_age_seconds{domain="tender_management", service="tender-reporting", environment="prod"}
+    values: 600x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingSeedingSlow
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 86400x3000
+  alert_rule_test:
+  - eval_time: 2900m
+    alertname: TenderReportingJobNeverSucceeded
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        cronjob: inbox-prune
+        severity: ticket
+      exp_annotations:
+        summary: The CronJob inbox-prune has run for two intervals without a success
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#job-stale
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_job_interval_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 86400x3000
+  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 100x3000
+  alert_rule_test:
+  - eval_time: 2900m
+    alertname: TenderReportingJobNeverSucceeded
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="5xx", route="/api/v1/workload"}
+    values: 0+3x500
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+97x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingAvailabilitySlowBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: Tender Reporting Availability objective is burning its error budget 6x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#availability
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload", le="0.5"}
+    values: 0+90x500
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingViewLatencySlowBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: Tender Reporting ViewLatency objective is burning its error budget 6x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#latency
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report", le="2"}
+    values: 0+90x500
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingAnalyticsLatencySlowBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: Tender Reporting AnalyticsLatency objective is burning its error budget 6x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#latency
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report", le="2"}
+    values: 0+0x80
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report"}
+    values: 0+0.2x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingAnalyticsLatencyFastBurn
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", stream="tender", le="60"}
+    values: 0+90x500
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", stream="tender"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingFreshnessSlowBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: ticket
+      exp_annotations:
+        summary: Tender Reporting Freshness objective is burning its error budget 6x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#freshness
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_catalog_code_missing_total{domain="tender_management", service="tender-reporting", environment="prod", code="CONTRACTS"}
+    values: 0 0 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCatalogCodeMissing
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        code: CONTRACTS
+        severity: ticket
+      exp_annotations:
+        summary: The Catalog no longer knows the department code CONTRACTS
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#catalog-code
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: '0x200'
+  - series: tender_management_tender_reporting_job_stale_after_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 7200x200
+  alert_rule_test:
+  - eval_time: 150m
+    alertname: TenderReportingJobStale
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        cronjob: inbox-prune
+        severity: ticket
+      exp_annotations:
+        summary: The CronJob inbox-prune has not succeeded within its stale-after time
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#job-stale
+- interval: 1m
+  input_series:
+  - series: kube_job_status_failed{namespace="tender-app", job_name="tender-reporting-inbox-prune-9"}
+    values: 1x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCronJobRunFailed
+    exp_alerts:
+    - exp_labels:
+        namespace: tender-app
+        job_name: tender-reporting-inbox-prune-9
+        severity: ticket
+      exp_annotations:
+        summary: Kubernetes reports the failed Job tender-reporting-inbox-prune-9 of a Tender Reporting CronJob
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#job-stale
+- interval: 1m
+  input_series:
+  - series: kube_job_status_failed{namespace="tender-app", job_name="tender-reporting-migrate-3"}
+    values: 1x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCronJobRunFailed
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{namespace="tender-app", pod="tender-reporting-worker-a", container="tender-reporting-worker"}
+    values: 0+1x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingPodRestarting
+    exp_alerts:
+    - exp_labels:
+        namespace: tender-app
+        pod: tender-reporting-worker-a
+        severity: ticket
+      exp_annotations:
+        summary: The Tender Reporting pod tender-reporting-worker-a restarted more than 3 times in 30 minutes
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#pod-restarting
+- interval: 1m
+  input_series:
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="5xx", route="/api/v1/workload"}
+    values: 0+60x80
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+600x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingAvailabilityFastBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: page
+      exp_annotations:
+        summary: Tender Reporting Availability objective is burning its error budget 14.4x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#availability
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload", le="0.5"}
+    values: 0+10x80
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+100x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingViewLatencyFastBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: page
+      exp_annotations:
+        summary: Tender Reporting ViewLatency objective is burning its error budget 14.4x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#latency
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report", le="2"}
+    values: 0+10x80
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report"}
+    values: 0+100x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingAnalyticsLatencyFastBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: page
+      exp_annotations:
+        summary: Tender Reporting AnalyticsLatency objective is burning its error budget 14.4x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#latency
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", stream="tender", le="60"}
+    values: 0+10x80
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", stream="tender"}
+    values: 0+100x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingFreshnessFastBurn
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        severity: page
+      exp_annotations:
+        summary: Tender Reporting Freshness objective is burning its error budget 14.4x too fast (prod)
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#freshness
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", stream="tender", le="60"}
+    values: 0+100x80
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", stream="tender"}
+    values: 0+100x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingFreshnessFastBurn
+    exp_alerts: []

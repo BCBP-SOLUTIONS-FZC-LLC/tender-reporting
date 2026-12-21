@@ -1,0 +1,74 @@
+# Local dependencies of the Tender Reporting Service. The service itself runs on the host: `make docker-up`,
+# `bash scripts/dev-secrets.sh`, then `make run` with .env copied from .env-example. WireMock for the peers is added
+# by docker-compose.blackbox.yml.
+#
+# Host ports are offset from the defaults and from the other Tender services' stacks, so all can run side by side.
+
+services:
+  postgres:
+    # The superuser is the local migration role; scripts/init-db.sql creates the service's login roles. A superuser
+    # bypasses row-level security, so the service's pools never use it.
+    image: postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: tender_reporting
+    ports:
+      - "5444:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d tender_reporting"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pgbouncer:
+    # Transaction-mode pooler in front of PostgreSQL, as in every environment. Every pool but the migration one
+    # connects here.
+    image: edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+    ports:
+      - "6444:6432"
+    volumes:
+      - ./scripts/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./scripts/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -p 6432 -U tr_app || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  floci:
+    # Floci: open-source AWS emulator for SQS. scripts/init-floci.sh provisions the two queues the worker consumes
+    # (LLD §7.1) and their dead-letter queues.
+    image: floci/floci:2.1.0-compat@sha256:bb98b11f837bdacdda21ce6635a0773509e50aa471c35be9332a9efef502127c
+    ports:
+      - "4570:4566"
+    environment:
+      FLOCI_DEFAULT_REGION: ap-south-1
+      FLOCI_DEFAULT_ACCOUNT_ID: "000000000000"
+      FLOCI_HOSTNAME: floci
+      FLOCI_INIT_HOOKS_TIMEOUT_SECONDS: "90"
+    volumes:
+      - floci_data:/app/data
+      - ./scripts/init-floci.sh:/etc/floci/init/ready.d/init-floci.sh:ro
+    healthcheck:
+      # Waits for the sentinel queue init-floci.sh creates last, so a dependent never starts before the queues exist.
+      test: ["CMD", "aws", "--region", "ap-south-1", "sqs", "get-queue-url", "--queue-name", "floci-init-done"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  pushgateway:
+    # Receives the CronJob run metrics.
+    image: prom/pushgateway:v1.11.1@sha256:03738d278e082ee9821df730c741b3b465c251fc2b68a85883def301a55a6215
+    ports:
+      - "9094:9091"
+
+volumes:
+  postgres_data:
+  floci_data:
