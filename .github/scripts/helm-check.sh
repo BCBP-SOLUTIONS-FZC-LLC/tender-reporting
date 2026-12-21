@@ -3,7 +3,7 @@
 # values (base, base+dev, base+staging, base+prod), then the checks the chart must keep (container names the restart
 # alert matches, the two Deployments, the CronJob, the migration hook, the callers the policy admits).
 #
-# Run by `make alerts-check`, which validate-quality.yml calls; a local run is what CI runs.
+# Run by `make helm-check`, part of `make ci-local`. CI does not run it.
 #
 # kubeconform runs with -ignore-missing-schemas:
 #   VALIDATED  Deployment, Service, ServiceAccount, CronJob, Job, NetworkPolicy, HorizontalPodAutoscaler,

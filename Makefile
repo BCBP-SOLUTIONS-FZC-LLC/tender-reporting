@@ -53,7 +53,8 @@ help:
 	@echo "make test-stable-full  repeat every changed test package whole five times, all with -race (Docker; before release)"
 	@echo "make test-ci           every tier with merged coverage; -race on unit packages"
 	@echo "make cover-check-pkg   fail when a package is below $(COVERAGE_THRESHOLD)% (after test-ci)"
-	@echo "make alerts-check      promtool check and test of the alert rules, then helm lint and kubeconform of the chart"
+	@echo "make alerts-check      promtool check and test of the alert rules"
+	@echo "make helm-check        helm lint and kubeconform of the chart for every overlay, its shape and the runbook anchors (local only)"
 	@echo "make metrics-lint      the HTTP library's metrics lint over a real scrape"
 	@echo "make vuln-check        govulncheck"
 	@echo "make build             build server, worker, jobs and migrate"
@@ -242,9 +243,12 @@ cover: test-ci
 alerts-check:
 	@if [ -d $(ALERTS_DIR) ]; then \
 		promtool check rules $(ALERTS_DIR)/tender_reporting_alerts.yaml && \
-		promtool test rules $(ALERTS_DIR)/tender_reporting_alerts_test.yaml && \
-		bash .github/scripts/helm-check.sh; \
+		promtool test rules $(ALERTS_DIR)/tender_reporting_alerts_test.yaml; \
 	else echo "no alert rules under $(ALERTS_DIR) yet: the chart is not built"; fi
+
+.PHONY: helm-check
+helm-check:
+	bash .github/scripts/helm-check.sh
 
 .PHONY: metrics-lint
 metrics-lint:
@@ -375,4 +379,4 @@ ci: tidy fmt-check vet lint arch-lint platform-guards sqlc-check mocks-check tes
 # Every CI check that needs no AWS access, run before a push so CI does not fail on something a local run would have
 # caught. The stability repeat (test-stable) is separate and runs once after a large piece of work.
 .PHONY: ci-local
-ci-local: mod-verify lint-workflows vuln-check ci test-e2e hurl schemathesis metrics-lint image-scan image-smoke
+ci-local: mod-verify lint-workflows vuln-check ci test-e2e hurl schemathesis metrics-lint helm-check image-scan image-smoke

@@ -8,7 +8,7 @@ The skeleton is built: configuration, the schema and its roles, the HTTP router 
 
 Every operation of `api/openapi.yaml` is built: the three mesh operations, the six analytics reports behind `GET /api/v1/analytics/{report}`, a Tender's progress view and the workload views. `NotBuilt` in [internal/adapter/inbound/http/routes.go](internal/adapter/inbound/http/routes.go) is empty and stays as the list of operations still to build; the parity test fails until a spec operation is registered or listed there. The Hurl suite and Schemathesis read the list, so a route comes under test without another edit.
 
-The consumers of `tender-reporting-q` and `wf-workflow-reporting-q` apply every consumed event to the read model, and the inbox prune job and the rebuild runner are built. The Helm chart (`deploy/helm/tender-reporting`), the alert rules with their promtool tests and the runbooks are built; `make alerts-check` checks all three.
+The consumers of `tender-reporting-q` and `wf-workflow-reporting-q` apply every consumed event to the read model, and the inbox prune job and the rebuild runner are built. The Helm chart (`deploy/helm/tender-reporting`), the alert rules with their promtool tests and the runbooks are built; `make alerts-check` checks the alert rules, and `make helm-check` (part of `make ci-local`) the chart and the runbook anchors.
 
 ## Quick start
 
