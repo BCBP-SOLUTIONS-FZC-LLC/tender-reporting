@@ -372,16 +372,55 @@ func TestTaskMapsToItsDeliverableByTenderStageAndNodeKeyInEitherOrder(t *testing
 
 func TestEveryGenerationHoldsItsOwnRows(t *testing.T) {
 	r := newStoreRig(t)
-	tender := newID()
+	tender, deliverable, section, record, outcome, task := newID(), newID(), newID(), newID(), newID(), newID()
 
-	r.apply(1, readmodel.TenderState{TenderID: tender, Seq: 1, State: "active", StateChangedAt: t0})
-	r.apply(2, readmodel.TenderState{TenderID: tender, Seq: 1, State: "won", StateChangedAt: t0})
+	// The same ids in both generations, with a value that tells them apart and an equal sequence or version, so a write
+	// that ignored the generation would replace the other's row.
+	write := func(generation int32, mark string, rates int64) {
+		r.apply(generation,
+			readmodel.TenderState{TenderID: tender, Seq: 1, State: mark, StateChangedAt: t0},
+			readmodel.Deliverable{DeliverableID: deliverable, TenderID: tender, StageID: newID(), OwningDepartmentID: newID(), ContributingDepartmentIDs: []uuid.UUID{}, State: mark, OccurredAt: t0, Seq: 1},
+			readmodel.Section{SectionID: section, TenderID: tender, DeliverableID: deliverable, SectionState: mark, OccurredAt: t0, Seq: 1},
+			readmodel.Record{RecordID: record, RecordType: readmodel.RecordDecision, TenderID: tender, Kind: sptr(mark), OccurredAt: t0, Seq: 1},
+			readmodel.Outcome{OutcomeID: outcome, TenderID: tender, FinalState: mark, ClosedOn: t0, BidCostByCategory: map[string]string{}, Competitors: []readmodel.Competitor{}, RecordVersion: 1, Seq: 1},
+			readmodel.TaskCreated{Task: readmodel.Task{TaskID: task, TenderID: tender, StageID: newID(), NodeKey: mark, DepartmentID: newID(), AssigneeUserIDs: []uuid.UUID{}}},
+			readmodel.ExchangeRates{SettingsVersion: rates},
+		)
+	}
+	write(1, "active", 7)
+	write(2, "won", 7)
 
-	var current, rebuilding string
-	r.queryArgs(`SELECT (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 1), (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 2)`,
-		nil, &current, &rebuilding)
-	assert.Equal(t, "active", current)
-	assert.Equal(t, "won", rebuilding)
+	for name, column := range map[string]string{
+		"rm_tender": "state", "rm_deliverable": "state", "rm_section": "section_state", "rm_record": "kind",
+		"rm_outcome": "final_state", "rm_task": "node_key", "rm_exchange_rates": "settings_version::text",
+	} {
+		var rows []string
+		r.query(`SELECT array_agg(generation::text || ':' || `+column+` ORDER BY generation) FROM `+name+` WHERE tenant_id = $1`, &rows)
+		want := []string{"1:active", "2:won"}
+		if name == "rm_exchange_rates" {
+			want = []string{"1:7", "2:7"}
+		}
+		assert.Equal(t, want, rows, name)
+	}
+}
+
+func TestACommandStopsAtItsFirstFailingStatementAndCommitsNothing(t *testing.T) {
+	r := newStoreRig(t)
+	kept, failing := newID(), newID()
+
+	// A NUL byte is refused by the server, so the first of the task command's two statements fails. Running the second in
+	// the aborted transaction would answer "in failed SQL transaction" (25P02) instead of this error.
+	err := r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+		require.NoError(t, r.store.Apply(ctx, r.tenant, 1, readmodel.TenderState{TenderID: kept, Seq: 1, State: "active", StateChangedAt: t0}))
+		return r.store.Apply(ctx, r.tenant, 1, readmodel.TaskCreated{Task: readmodel.Task{
+			TaskID: failing, TenderID: kept, StageID: newID(), NodeKey: "a\x00b", DepartmentID: newID(), AssigneeUserIDs: []uuid.UUID{},
+		}})
+	})
+
+	assert.Equal(t, "22021", sqlState(err), "%v", err)
+	var rows int
+	r.query(`SELECT (SELECT count(*) FROM rm_tender WHERE tenant_id = $1) + (SELECT count(*) FROM rm_task WHERE tenant_id = $1)`, &rows)
+	assert.Zero(t, rows)
 }
 
 func TestOpenTaskReadFillsALeadOnlyWhereThereIsNone(t *testing.T) {

@@ -368,7 +368,7 @@ func TestCompetitorsReadsEachNamedCompetitorWithTheOutcomesCurrencyWhenItGivesNo
 	r := newReportRig(t)
 	first := won(newID(), 1, "2026-02-01", func(o *readmodel.Outcome) {
 		o.Currency = sptr("USD")
-		o.Competitors = []readmodel.Competitor{{Name: "Acme", Price: sptr("50.00")}, {Name: "Bolt", Price: sptr("70.00"), Currency: sptr("EUR")}, {Name: "Cog"}}
+		o.Competitors = []readmodel.Competitor{{Name: "Acme", Price: sptr("50.00")}, {Name: "Bolt", Price: sptr("70.00"), Currency: sptr("EUR")}, {Name: "Cog"}, {Name: "Dee", Price: sptr("10.00"), Currency: sptr("  ")}}
 	})
 	r.apply(current, first)
 	r.apply(current, won(newID(), 1, "2026-07-01", func(o *readmodel.Outcome) { o.Competitors = []readmodel.Competitor{{Name: "Late"}} }))
@@ -387,7 +387,7 @@ func TestCompetitorsReadsEachNamedCompetitorWithTheOutcomesCurrencyWhenItGivesNo
 		}
 	})
 
-	assert.ElementsMatch(t, []string{"Acme/50.00/USD", "Bolt/70.00/EUR", "Cog/-/USD"}, got)
+	assert.ElementsMatch(t, []string{"Acme/50.00/USD", "Bolt/70.00/EUR", "Cog/-/USD", "Dee/10.00/USD"}, got, "a missing or blank currency takes the outcome's")
 }
 
 func TestRestrictedTendersListsTheScopeInTheGenerationOnly(t *testing.T) {
