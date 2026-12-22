@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +24,7 @@ type storeRig struct {
 	t      *testing.T
 	tx     *postgres.Transactor
 	store  *rmstore.Store
+	pool   *pgcommon.Pool
 	tenant uuid.UUID
 }
 
@@ -30,7 +32,7 @@ func newStoreRig(t *testing.T) *storeRig {
 	t.Helper()
 	pool, err := openPool(t, postgres.RoleWorker, postgres.PoolSpec{Name: "worker", Role: postgres.RoleWorker, TenantScoped: true}, testDatabase)
 	require.NoError(t, err)
-	return &storeRig{t: t, tx: postgres.NewTransactor(pool, port.NopMetrics{}), store: rmstore.New(pool), tenant: newID()}
+	return &storeRig{t: t, tx: postgres.NewTransactor(pool, port.NopMetrics{}), store: rmstore.New(pool), pool: pool, tenant: newID()}
 }
 
 func (r *storeRig) apply(generation int32, cmds ...readmodel.Command) {
@@ -593,4 +595,74 @@ func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
 	})
 
 	assert.ErrorContains(t, err, "unknown command")
+}
+
+// inOpenTx starts a transaction on its own connection, reports that connection's backend, applies cmd, closes applied
+// and commits once release closes.
+func (r *storeRig) inOpenTx(cmd readmodel.Command, release <-chan struct{}) (backend <-chan int, applied <-chan struct{}, done <-chan error) {
+	pids, ok, finished := make(chan int, 1), make(chan struct{}), make(chan error, 1)
+	go func() {
+		finished <- r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+			var pid int
+			if err := postgres.Exec(ctx, r.pool, func(db postgres.DBTX) error {
+				return db.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+			}); err != nil {
+				return err
+			}
+			pids <- pid
+			if err := r.store.Apply(ctx, r.tenant, 1, cmd); err != nil {
+				return err
+			}
+			close(ok)
+			select {
+			case <-release:
+			case <-r.t.Context().Done(): // a failed assertion ends the test, which must not leave the transaction open
+			}
+			return nil
+		})
+	}()
+	return pids, ok, finished
+}
+
+func TestARestrictionAndAnOutcomeInFlightTogetherLeaveTheOutcomeRestricted(t *testing.T) {
+	for name, restrictionFirst := range map[string]bool{"restriction first": true, "outcome first": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newStoreRig(t)
+			tender := newID()
+			var first, second readmodel.Command = readmodel.TenderRestricted{TenderID: tender}, readmodel.Outcome{
+				OutcomeID: newID(), TenderID: tender, FinalState: "won", ClosedOn: t0, BidCostByCategory: map[string]string{},
+				Competitors: []readmodel.Competitor{}, RecordVersion: 1, Seq: 1,
+			}
+			if !restrictionFirst {
+				first, second = second, first
+			}
+			release, open := make(chan struct{}), make(chan struct{})
+			close(open)
+			firstPID, firstApplied, firstDone := r.inOpenTx(first, release)
+			holder := waitFor(t, firstPID, "the first transaction")
+			waitFor(t, firstApplied, "the first command")
+			secondPID, secondApplied, secondDone := r.inOpenTx(second, open)
+			waiter := waitFor(t, secondPID, "the second transaction")
+
+			// The second command either waits for the first transaction or runs to its end while the first is open.
+			stat, waited := admin(t), false
+			require.Eventually(t, func() bool {
+				select {
+				case <-secondApplied:
+					return true
+				default:
+				}
+				err := stat.QueryRow(context.Background(), `SELECT $1::int = ANY(pg_blocking_pids($2::int))`, holder, waiter).Scan(&waited)
+				return err == nil && waited
+			}, 60*time.Second, 10*time.Millisecond)
+			close(release)
+			require.NoError(t, waitFor(t, firstDone, "the first commit"))
+			require.NoError(t, waitFor(t, secondDone, "the second commit"))
+
+			var restricted bool
+			r.queryArgs(`SELECT restricted FROM rm_outcome WHERE tenant_id = $1 AND tender_id = $2`, []any{tender}, &restricted)
+			assert.True(t, restricted)
+			assert.True(t, waited, "the second command ran while the first transaction was open")
+		})
+	}
 }

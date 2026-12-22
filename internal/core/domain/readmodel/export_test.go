@@ -55,12 +55,12 @@ func TestDecodeExportTenderItemRestrictsWhenFlaggedAndTakesNullDetails(t *testin
 	}))
 
 	require.Len(t, cmds, 5)
-	assert.Equal(t, TenderRestricted{TenderID: tenderID}, cmds[4])
-	state := cmds[0].(TenderState)
+	assert.Equal(t, TenderRestricted{TenderID: tenderID}, cmds[0])
+	state := cmds[1].(TenderState)
 	assert.Nil(t, state.HeldFromState)
 	assert.NotNil(t, state.TerminalAt)
-	assert.Nil(t, cmds[1].(TenderDetails).ClientID)
-	assert.Equal(t, []uuid.UUID{}, cmds[2].(TenderDepartments).SharedDepartmentIDs)
+	assert.Nil(t, cmds[2].(TenderDetails).ClientID)
+	assert.Equal(t, []uuid.UUID{}, cmds[3].(TenderDepartments).SharedDepartmentIDs)
 }
 
 func TestDecodeExportDeliverableSectionAndOutcomeItemsDecodeAsTheirEvents(t *testing.T) {
@@ -80,8 +80,8 @@ func TestDecodeExportDeliverableSectionAndOutcomeItemsDecodeAsTheirEvents(t *tes
 	assert.Equal(t, int64(5), deliverable[0].(Deliverable).Seq)
 	assert.Equal(t, Section{SectionID: sectionID, TenderID: tenderID, DeliverableID: delivID, SectionState: "reviewed", OccurredAt: at, Seq: 5}, section[0])
 	require.Len(t, outcome, 2)
-	assert.IsType(t, Outcome{}, outcome[0])
-	assert.Equal(t, TenderRestricted{TenderID: tenderID}, outcome[1])
+	assert.IsType(t, Outcome{}, outcome[1])
+	assert.Equal(t, TenderRestricted{TenderID: tenderID}, outcome[0])
 }
 
 func TestDecodeExportRecordItemsTakeTheirTypeFromTheItem(t *testing.T) {

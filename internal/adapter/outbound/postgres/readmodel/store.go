@@ -229,9 +229,15 @@ func (w writer) tenderReceived(c readmodel.TenderReceived) error {
 	})
 }
 
+// lockRestriction serialises the writers of a Tender's restricted flag until the transaction ends.
+func (w writer) lockRestriction(tenderID uuid.UUID) error {
+	return w.q.LockTenderRestriction(w.ctx, fmt.Sprintf("rm_restriction:%s:%d:%s", w.tenant, w.generation, tenderID))
+}
+
 // tenderRestricted flags the Tender row and the Tender's outcome row (LLD §2.2 item 5).
 func (w writer) tenderRestricted(c readmodel.TenderRestricted) error {
 	return chain(
+		func() error { return w.lockRestriction(c.TenderID) },
 		func() error {
 			return w.q.SetTenderRestricted(w.ctx, sqlcgen.SetTenderRestrictedParams{TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID})
 		},
@@ -288,14 +294,19 @@ func (w writer) record(c readmodel.Record) error {
 }
 
 func (w writer) outcome(c readmodel.Outcome) error {
-	return w.q.UpsertOutcome(w.ctx, sqlcgen.UpsertOutcomeParams{
-		TenantID: w.tenant, Generation: w.generation, OutcomeID: c.OutcomeID, TenderID: c.TenderID, FinalState: c.FinalState,
-		ClientID: c.ClientID, Sector: c.Sector, Region: c.Region, Currency: c.Currency, ReasonCategory: c.ReasonCategory,
-		EstimatedValue: c.EstimatedValue, AwardedValue: c.AwardedValue, BidCostHours: c.BidCostHours,
-		BidCostAmount: c.BidCostAmount, BidCostCurrency: c.BidCostCurrency, BidCostByCategory: jsonOf(c.BidCostByCategory),
-		WithdrawnBy: c.WithdrawnBy, SubmittedAt: c.SubmittedAt, ClosedOn: pgtype.Date{Time: c.ClosedOn, Valid: true},
-		Competitors: jsonOf(c.Competitors), Restricted: c.Restricted, RecordVersion: c.RecordVersion, Seq: c.Seq,
-	})
+	return chain(
+		func() error { return w.lockRestriction(c.TenderID) },
+		func() error {
+			return w.q.UpsertOutcome(w.ctx, sqlcgen.UpsertOutcomeParams{
+				TenantID: w.tenant, Generation: w.generation, OutcomeID: c.OutcomeID, TenderID: c.TenderID, FinalState: c.FinalState,
+				ClientID: c.ClientID, Sector: c.Sector, Region: c.Region, Currency: c.Currency, ReasonCategory: c.ReasonCategory,
+				EstimatedValue: c.EstimatedValue, AwardedValue: c.AwardedValue, BidCostHours: c.BidCostHours,
+				BidCostAmount: c.BidCostAmount, BidCostCurrency: c.BidCostCurrency, BidCostByCategory: jsonOf(c.BidCostByCategory),
+				WithdrawnBy: c.WithdrawnBy, SubmittedAt: c.SubmittedAt, ClosedOn: pgtype.Date{Time: c.ClosedOn, Valid: true},
+				Competitors: jsonOf(c.Competitors), Restricted: c.Restricted, RecordVersion: c.RecordVersion, Seq: c.Seq,
+			})
+		},
+	)
 }
 
 func (w writer) rates(c readmodel.ExchangeRates) error {

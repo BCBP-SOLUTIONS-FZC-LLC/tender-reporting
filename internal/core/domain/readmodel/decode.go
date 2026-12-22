@@ -143,9 +143,11 @@ func (d detailsIn) command() TenderDetails {
 	}
 }
 
+// The restriction goes first, so a transaction takes its lock before it holds the row of the Tender, in the same order
+// as an outcome does (LLD §2.2 item 5).
 func withRestricted(cmds []Command, restricted bool, tenderID uuid.UUID) []Command {
 	if restricted {
-		cmds = append(cmds, TenderRestricted{TenderID: tenderID})
+		return append([]Command{TenderRestricted{TenderID: tenderID}}, cmds...)
 	}
 	return cmds
 }

@@ -12,6 +12,17 @@ import (
 	"github.com/google/uuid"
 )
 
+const lockTenderRestriction = `-- name: LockTenderRestriction :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Held to the end of the transaction by both commands that write the restricted flag of an outcome row, so neither
+// misses the row the other has not yet committed (LLD §2.2 item 5).
+func (q *Queries) LockTenderRestriction(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockTenderRestriction, lockKey)
+	return err
+}
+
 const setOutcomeRestricted = `-- name: SetOutcomeRestricted :exec
 UPDATE rm_outcome
 SET restricted = true
