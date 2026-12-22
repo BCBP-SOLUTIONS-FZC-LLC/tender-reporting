@@ -79,7 +79,7 @@ func (q *queues) send(t *testing.T, name, tenant, eventType string, at time.Time
 	t.Helper()
 	id := uuid.NewString()
 	body, err := json.Marshal(map[string]any{
-		"id": id,"type": eventType, "source": "e2e", "specversion": "1.0", "tenant_id": tenant,
+		"id": id, "type": eventType, "source": "e2e", "specversion": "1.0", "tenant_id": tenant,
 		"time": at.Format(time.RFC3339), "data": data,
 	})
 	require.NoError(t, err)
