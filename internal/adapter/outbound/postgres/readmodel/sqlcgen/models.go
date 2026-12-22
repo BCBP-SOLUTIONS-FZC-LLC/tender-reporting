@@ -93,19 +93,20 @@ type RmSection struct {
 }
 
 type RmTask struct {
-	TenantID        uuid.UUID   `db:"tenant_id"`
-	Generation      int32       `db:"generation"`
-	TaskID          uuid.UUID   `db:"task_id"`
-	TenderID        uuid.UUID   `db:"tender_id"`
-	StageID         uuid.UUID   `db:"stage_id"`
-	NodeKey         string      `db:"node_key"`
-	DepartmentID    uuid.UUID   `db:"department_id"`
-	DeliverableID   *uuid.UUID  `db:"deliverable_id"`
-	AssigneeUserIds []uuid.UUID `db:"assignee_user_ids"`
-	LeadUserID      *uuid.UUID  `db:"lead_user_id"`
-	DueAt           *time.Time  `db:"due_at"`
-	EndedAt         *time.Time  `db:"ended_at"`
-	EndReason       *string     `db:"end_reason"`
+	TenantID        uuid.UUID       `db:"tenant_id"`
+	Generation      int32           `db:"generation"`
+	TaskID          uuid.UUID       `db:"task_id"`
+	TenderID        uuid.UUID       `db:"tender_id"`
+	StageID         uuid.UUID       `db:"stage_id"`
+	NodeKey         string          `db:"node_key"`
+	DepartmentID    uuid.UUID       `db:"department_id"`
+	DeliverableID   *uuid.UUID      `db:"deliverable_id"`
+	AssigneeUserIds []uuid.UUID     `db:"assignee_user_ids"`
+	ReplacedUserIds json.RawMessage `db:"replaced_user_ids"`
+	LeadUserID      *uuid.UUID      `db:"lead_user_id"`
+	DueAt           *time.Time      `db:"due_at"`
+	EndedAt         *time.Time      `db:"ended_at"`
+	EndReason       *string         `db:"end_reason"`
 }
 
 type RmTender struct {

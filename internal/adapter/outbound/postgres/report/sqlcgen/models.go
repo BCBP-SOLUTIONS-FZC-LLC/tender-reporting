@@ -102,6 +102,7 @@ type RmTask struct {
 	DepartmentID    uuid.UUID          `db:"department_id"`
 	DeliverableID   *uuid.UUID         `db:"deliverable_id"`
 	AssigneeUserIds []uuid.UUID        `db:"assignee_user_ids"`
+	ReplacedUserIds json.RawMessage    `db:"replaced_user_ids"`
 	LeadUserID      *uuid.UUID         `db:"lead_user_id"`
 	DueAt           pgtype.Timestamptz `db:"due_at"`
 	EndedAt         pgtype.Timestamptz `db:"ended_at"`

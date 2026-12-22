@@ -151,6 +151,8 @@ CREATE TABLE rm_task (
   department_id    uuid        NOT NULL,
   deliverable_id   uuid,
   assignee_user_ids uuid[]     NOT NULL DEFAULT '{}',
+  -- Who reassignments replaced, each with the holder who has their place now (LLD §2.2 item 8).
+  replaced_user_ids jsonb      NOT NULL DEFAULT '{}',
   lead_user_id     uuid,
   due_at           timestamptz,
   ended_at         timestamptz,

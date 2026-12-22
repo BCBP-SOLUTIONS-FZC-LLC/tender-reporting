@@ -52,7 +52,10 @@ const createTask = `-- name: CreateTask :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, due_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
-SET assignee_user_ids = CASE WHEN cardinality(rm_task.assignee_user_ids) = 0 THEN EXCLUDED.assignee_user_ids ELSE rm_task.assignee_user_ids END,
+SET assignee_user_ids = rm_task.assignee_user_ids || ARRAY(
+      SELECT e.holder FROM unnest(EXCLUDED.assignee_user_ids) WITH ORDINALITY AS e(holder, n)
+      WHERE e.holder <> ALL (rm_task.assignee_user_ids) AND NOT jsonb_exists(rm_task.replaced_user_ids, e.holder::text)
+      ORDER BY e.n),
     due_at = COALESCE(rm_task.due_at, EXCLUDED.due_at)
 WHERE rm_task.ended_at IS NULL
 `
@@ -69,7 +72,9 @@ type CreateTaskParams struct {
 	DueAt           *time.Time `db:"due_at"`
 }
 
-// Creates the row or fills only its empty columns; an ended task never changes again (LLD §2.2 item 8).
+// Creates the row or fills only its empty columns; an ended task never changes again. The holders it names that no
+// reassignment has replaced join those already there, so a reassignment that arrived first does not cost the other
+// holders (LLD §2.2 item 8).
 func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) error {
 	_, err := q.db.Exec(ctx, createTask,
 		arg.TenantID,
@@ -127,7 +132,7 @@ const fillTaskLead = `-- name: FillTaskLead :exec
 INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, lead_user_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[], $9)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
-SET lead_user_id = COALESCE(rm_task.lead_user_id, EXCLUDED.lead_user_id)
+SET lead_user_id = COALESCE(rm_task.lead_user_id, (rm_task.replaced_user_ids ->> EXCLUDED.lead_user_id::text)::uuid, EXCLUDED.lead_user_id)
 WHERE rm_task.ended_at IS NULL
 `
 
@@ -143,8 +148,8 @@ type FillTaskLeadParams struct {
 	LeadUserID      *uuid.UUID `db:"lead_user_id"`
 }
 
-// The engine's open-task read sets the lead of a task only when it has none, so a claim or reassignment event that
-// arrived first stands (LLD §2.3 item 5).
+// The open-task read of the engine sets the lead of a task only when it has none, so a claim or reassignment event
+// that arrived first stands. A lead it names who has since been replaced passes to the replacement (LLD §2.3 item 5).
 func (q *Queries) FillTaskLead(ctx context.Context, arg FillTaskLeadParams) error {
 	_, err := q.db.Exec(ctx, fillTaskLead,
 		arg.TenantID,
@@ -184,11 +189,17 @@ func (q *Queries) MapTaskToDeliverable(ctx context.Context, arg MapTaskToDeliver
 }
 
 const reassignTask = `-- name: ReassignTask :exec
-INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[])
+INSERT INTO rm_task (tenant_id, generation, task_id, tender_id, stage_id, node_key, department_id, assignee_user_ids, replaced_user_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])::uuid[],
+        CASE WHEN $9::uuid <> $10::uuid
+             THEN jsonb_build_object(CAST($9::uuid AS text), CAST($10::uuid AS text))
+             ELSE '{}'::jsonb END)
 ON CONFLICT (tenant_id, generation, task_id) DO UPDATE
 SET assignee_user_ids = array_append(array_remove(array_remove(rm_task.assignee_user_ids, $9::uuid), $10::uuid), $10::uuid),
-    lead_user_id = CASE WHEN rm_task.lead_user_id = $9::uuid THEN $10::uuid ELSE rm_task.lead_user_id END
+    lead_user_id = CASE WHEN rm_task.lead_user_id = $9::uuid THEN $10::uuid ELSE rm_task.lead_user_id END,
+    replaced_user_ids = COALESCE((
+      SELECT jsonb_object_agg(r.key, CASE WHEN r.value = CAST($9::uuid AS text) THEN CAST($10::uuid AS text) ELSE r.value END)
+      FROM jsonb_each_text(rm_task.replaced_user_ids - CAST($10::uuid AS text)) AS r), '{}'::jsonb) || EXCLUDED.replaced_user_ids
 WHERE rm_task.ended_at IS NULL
 `
 
@@ -205,7 +216,8 @@ type ReassignTaskParams struct {
 	NewUserID       uuid.UUID  `db:"new_user_id"`
 }
 
-// Replaces the old holder with the new one, and moves the lead with the assignment when the old holder led (LLD §2.2 item 8).
+// Replaces the old holder with the new one, and moves the lead with the assignment when the old holder led. The row
+// remembers who was replaced, and by whom now, for a creation or an open-task read applied later (LLD §2.2 item 8).
 func (q *Queries) ReassignTask(ctx context.Context, arg ReassignTaskParams) error {
 	_, err := q.db.Exec(ctx, reassignTask,
 		arg.TenantID,

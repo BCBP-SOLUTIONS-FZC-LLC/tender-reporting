@@ -319,6 +319,69 @@ func TestTaskEventsApplyWhateverTheirOrder(t *testing.T) {
 	assert.Equal(t, bob, *got.Lead)
 }
 
+func TestAReassignmentAndTheCreationGiveTheSameHoldersAndLeadInEveryOrder(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	alice, bob, carol := newID(), newID(), newID()
+	// The creation and the engine's open-task read name the holders before the reassignment of the lead, and the
+	// reassignment event names the new holder only.
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		id := newID()
+		mk := func(holders ...uuid.UUID) readmodel.Task {
+			return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: holders}
+		}
+		cmds := []readmodel.Command{
+			readmodel.TaskCreated{Task: mk(alice, carol)},
+			readmodel.TaskReassigned{Task: mk(bob), OldUserID: &alice, NewUserID: bob},
+			readmodel.TaskLeadFilled{Task: mk(alice, carol), LeadUserID: alice},
+		}
+		for _, i := range order {
+			r.apply(1, cmds[i])
+		}
+
+		got := r.task(id)
+		assert.ElementsMatch(t, []uuid.UUID{bob, carol}, got.Assignees, "order %v", order)
+		if assert.NotNil(t, got.Lead, "order %v", order) {
+			assert.Equal(t, bob, *got.Lead, "order %v", order)
+		}
+	}
+}
+
+func TestReassignmentsBeforeTheCreationAreReplayedOntoItsHolders(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	alice, bob, carol, dave := newID(), newID(), newID(), newID()
+	type move struct {
+		from *uuid.UUID
+		to   uuid.UUID
+	}
+	for name, c := range map[string]struct {
+		moves   []move
+		holders []uuid.UUID
+		lead    uuid.UUID
+	}{
+		"handed on twice":         {[]move{{&alice, bob}, {&bob, dave}}, []uuid.UUID{carol, dave}, dave},
+		"handed back":             {[]move{{&alice, bob}, {&bob, alice}}, []uuid.UUID{alice, carol}, alice},
+		"nobody replaced":         {[]move{{nil, dave}}, []uuid.UUID{alice, carol, dave}, alice},
+		"replaced by a co-holder": {[]move{{&alice, carol}}, []uuid.UUID{carol}, carol},
+	} {
+		id := newID()
+		mk := func(holders ...uuid.UUID) readmodel.Task {
+			return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: holders}
+		}
+		for _, m := range c.moves {
+			r.apply(1, readmodel.TaskReassigned{Task: mk(m.to), OldUserID: m.from, NewUserID: m.to})
+		}
+		r.apply(1, readmodel.TaskCreated{Task: mk(alice, carol)}, readmodel.TaskLeadFilled{Task: mk(alice, carol), LeadUserID: alice})
+
+		got := r.task(id)
+		assert.ElementsMatch(t, c.holders, got.Assignees, name)
+		if assert.NotNil(t, got.Lead, name) {
+			assert.Equal(t, c.lead, *got.Lead, name)
+		}
+	}
+}
+
 func TestEndedTaskNeverChangesAndAnEndBeforeCreationMakesAnEndedRow(t *testing.T) {
 	r := newStoreRig(t)
 	tender, stage, dept, alice, bob := newID(), newID(), newID(), newID(), newID()
