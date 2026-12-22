@@ -278,7 +278,8 @@ func taskItem(subject string) readmodel.OpenTask {
 func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t *testing.T) {
 	w := newWorld(t)
 	w.claims = [][]uuid.UUID{{tenant}}
-	w.purges = []bool{true, false}
+	// Nothing to remove before the rebuild; two batches after it.
+	w.purges = []bool{false, true, false}
 	w.export = func(kind, cursor string, _ int) (port.ExportPage, error) {
 		switch {
 		case kind == "tender" && cursor == "":
@@ -302,8 +303,8 @@ func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t 
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Equal(t, []string{
-		"gauge", "claim 120 1",
-		"export tender \"\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
+		"gauge", "claim 120 1", "purge false 1000",
+		"export tender \"\"","apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export tender \"p2\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export deliverable \"\"", "extend 2 120",
 		"export section \"\"", "extend 2 120",
@@ -319,6 +320,41 @@ func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t 
 	assert.Zero(t, w.failures)
 	assert.Equal(t, []time.Duration{time.Minute}, w.seedAge)
 	assert.Positive(t, w.beats)
+}
+
+func TestARebuildFirstRemovesTheGenerationsNoLongerNeededAndKeepsItsLeaseBetweenBatches(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.purges = []bool{true, true, false}
+	// Every page fails, so the rebuild never reaches the cleanup that follows a flip.
+	w.export = func(string, string, int) (port.ExportPage, error) { return port.ExportPage{}, errBang }
+
+	_, err := w.runner(false).Tick(t.Context())
+
+	require.NoError(t, err)
+	require.Greater(t, len(w.log), 8)
+	assert.Equal(t, []string{
+		"gauge", "claim 120 1", "purge false 1000", "extend 2 120", "purge false 1000", "extend 2 120", "purge false 1000",
+		`export tender ""`,
+	}, w.log[:8])
+}
+
+func TestARebuildWhoseLeaseIsLostWhileItRemovesOldGenerationsReadsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.purges = []bool{true, true}
+	w.extend = func(int) (bool, error) {
+		other := int32(5)
+		w.state.RebuildingGeneration = &other
+		return false, nil
+	}
+
+	_, err := w.runner(false).Tick(t.Context())
+
+	require.NoError(t, err)
+	assert.Zero(t, w.failures)
+	assert.Empty(t, w.exportCall)
+	assert.Contains(t, w.logged, "info rebuild stopped")
 }
 
 func TestRebuildSkipsAnOpenTaskOfAnInstanceThatIsNotATender(t *testing.T) {
@@ -410,7 +446,7 @@ func TestARebuildGivesUpAfterTwelveFailedAttemptsAndLeavesTheLeaseToExpire(t *te
 	assert.Equal(t, 1, w.failures)
 	assert.Empty(t, w.durations)
 	assert.NotContains(t, strings.Join(w.log, "\n"), "flip")
-	assert.NotContains(t, strings.Join(w.log, "\n"), "purge")
+	assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), "only the removal before the rebuild")
 	assert.Contains(t, w.logged, "error rebuild failed")
 }
 
@@ -456,7 +492,7 @@ func TestARebuildStopsQuietlyWhenTheTenantIsDeletedOrTheLeaseIsLost(t *testing.T
 		require.NoError(t, err, name)
 		assert.Zero(t, w.failures, name)
 		assert.Empty(t, w.durations, name)
-		assert.NotContains(t, strings.Join(w.log, "\n"), "purge", name)
+		assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), name)
 		assert.Contains(t, strings.Join(w.logged, "\n"), "rebuild stopped", name)
 	}
 }
@@ -618,7 +654,9 @@ func TestADatabaseFaultFailsTheRebuildAndIsCounted(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, 1, w.failures, name)
 		assert.Empty(t, w.durations, name)
-		assert.NotContains(t, strings.Join(w.log, "\n"), "purge", name)
+		if name != "reading the tenant row" {
+			assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), name)
+		}
 	}
 }
 

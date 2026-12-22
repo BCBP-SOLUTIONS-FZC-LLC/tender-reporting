@@ -123,7 +123,15 @@ func (r *Runner) rebuild(ctx context.Context, tenant uuid.UUID) {
 	fields["generation"] = generation
 	started := r.d.Clock.Now()
 
-	snapshot, err := r.fill(ctx, tenant, generation)
+	// The rows of failed generations go before this one is filled, so they do not pile up while rebuilds keep failing. A
+	// batch may follow a batch for longer than the lease, so the lease is extended between them.
+	err = r.cleanup(ctx, tenant, fields, func() error {
+		return r.retry(ctx, tenant, generation, "extend the lease", false, func() error { return r.extend(ctx, tenant, generation) })
+	})
+	var snapshot *time.Time
+	if err == nil {
+		snapshot, err = r.fill(ctx, tenant, generation)
+	}
 	if err == nil {
 		err = r.retry(ctx, tenant, generation, "flip the generation", false, func() error {
 			return r.flip(ctx, tenant, generation, snapshot)
@@ -142,7 +150,7 @@ func (r *Runner) rebuild(ctx context.Context, tenant uuid.UUID) {
 	}
 	r.d.Metrics.RebuildDuration(r.d.Clock.Now().Sub(started))
 	r.d.Log.Info("rebuild flipped", fields)
-	r.cleanup(ctx, tenant, fields)
+	_ = r.cleanup(ctx, tenant, fields, nil) // only between can fail, and there is none
 }
 
 func (r *Runner) fail(fields map[string]any, err error) {
@@ -333,7 +341,7 @@ func (r *Runner) flip(ctx context.Context, tenant uuid.UUID, generation int32, s
 
 // cleanup deletes the rows of every generation that is neither current nor rebuilding, a batch per transaction. A
 // failure waits for the next rebuild's cleanup (LLD §2.3 item 4.4, 7).
-func (r *Runner) cleanup(ctx context.Context, tenant uuid.UUID, fields map[string]any) {
+func (r *Runner) cleanup(ctx context.Context, tenant uuid.UUID, fields map[string]any, between func() error) error {
 	for more := true; more && ctx.Err() == nil; {
 		err := r.d.Tx.RunInTenantTx(ctx, tenant, func(ctx context.Context) error {
 			var err error
@@ -342,10 +350,16 @@ func (r *Runner) cleanup(ctx context.Context, tenant uuid.UUID, fields map[strin
 		})
 		if err != nil {
 			r.d.Log.Warn("stale generation cleanup failed", withError(fields, err))
-			return
+			return nil
 		}
 		r.d.Beat()
+		if more && between != nil {
+			if err := between(); err != nil {
+				return err
+			}
+		}
 	}
+	return nil
 }
 
 // retry runs fn until it succeeds, waiting 15 s doubling to 5 minutes between attempts and giving up after 12 (LLD §7.3).
