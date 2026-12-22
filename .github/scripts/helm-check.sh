@@ -88,6 +88,24 @@ require "/api/v1/internal/tenants/{\*}/rebuild" "the operator's rebuild route in
 require "/api/v1/internal/tenants/{\*}/read-model" "the departure job's deletion route in the AuthorizationPolicy"
 require "ns/tender-app/sa/tender-departure" "the Tender departure principal"
 
+# Helm creates a release's own resources only after its pre-install hooks, so what the migration Job needs is a hook of
+# a lower weight than the Job itself.
+weight_of() { # $1 kind, $2 name: the hook weight of that rendered resource, empty when it is no pre-install hook
+  awk -v RS='\n---' -v kind="kind: $1\n" -v name="\n  name: $2\n" '
+    index($0 "\n", kind) && index($0 "\n", name) && /helm.sh\/hook": pre-install,pre-upgrade/ {
+      if (match($0, /helm.sh\/hook-weight": "-?[0-9]+/)) { w = substr($0, RSTART, RLENGTH); sub(/.*"/, "", w); print w }
+    }' <<<"${rendered}"
+}
+job_weight=$(weight_of Job tender-reporting-migrate)
+for needed in "ServiceAccount tender-reporting-migrator" "NetworkPolicy tender-reporting-migrate"; do
+  read -r kind name <<<"${needed}"
+  weight=$(weight_of "${kind}" "${name}")
+  if [ -z "${weight}" ] || [ -z "${job_weight}" ] || [ "${weight}" -ge "${job_weight}" ]; then
+    echo "::error file=${CHART_DIR},title=chart shape::${needed} is not a hook ahead of the migration Job"
+    FAILED=1
+  fi
+done
+
 # Every runbook_url of the alert rules is a section of docs/runbooks.md (LLD §7.4 item 4).
 for anchor in $(grep -o 'runbooks.md#[a-z-]*' "${CHART_DIR}/files/tender_reporting_alerts.yaml" | cut -d'#' -f2 | sort -u); do
   if ! grep -qi "^## ${anchor//-/ }\$" docs/runbooks.md; then
