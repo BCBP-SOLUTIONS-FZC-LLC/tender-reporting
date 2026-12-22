@@ -171,7 +171,12 @@ func (c *Client) attempt(ctx context.Context, call Call, body []byte) error {
 	if call.Response == nil || resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(call.Response); err != nil {
+	// Read before decoding, so that an answer that breaks off is told from one that is malformed.
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return fmt.Errorf("%w: %s: read answer: %w", ErrUnavailable, c.name, err)
+	}
+	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(call.Response); err != nil {
 		return fmt.Errorf("%s: decode answer: %w", c.name, err)
 	}
 	return nil

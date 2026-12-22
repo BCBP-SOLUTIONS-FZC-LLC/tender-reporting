@@ -110,6 +110,40 @@ func TestGetRefusesAnAnswerItCannotDecode(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrUnavailable)
 }
 
+func TestAnAnswerThatBreaksOffWhileItIsReadIsUnavailableAndRetried(t *testing.T) {
+	cases := map[string]struct {
+		breakOff func(w http.ResponseWriter, r *http.Request)
+		timeout  time.Duration
+	}{
+		// Returning short of the declared length closes the connection.
+		"the connection closes": {func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{"name":`))
+		}, 10 * time.Second},
+		"the attempt times out": {func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"name":`))
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		}, time.Second},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var attempts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				c.breakOff(w, r)
+			}))
+			defer srv.Close()
+			var out answer
+
+			err := New("p", srv.URL, nil).Get(t.Context(), Call{Path: "/x", Tenant: tenant, Timeout: c.timeout, Retries: 1, Response: &out})
+
+			assert.ErrorIs(t, err, ErrUnavailable)
+			assert.EqualValues(t, 2, attempts.Load())
+		})
+	}
+}
+
 func TestGetBoundsTheAnswerItReads(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"name":"` + strings.Repeat("a", maxBody) + `"}`))
