@@ -20,6 +20,7 @@ All notable changes are listed here, newest first. Versions follow `VERSIONING.m
 
 - **A restriction and an outcome applied at the same moment leave the outcome restricted.** Both take a lock on the Tender for their transaction, so neither misses the row the other has not yet committed.
 - **A reassignment that arrives before the creation keeps the other holders and the lead.** `rm_task.replaced_user_ids` records who was replaced and by whom, so a creation or an open-task read applied later adds the other holders, and a lead it names passes to the replacement.
+- **A passing database error no longer throws a rebuild away.** A failed lease extension or flip is retried as a page is.
 - **An older event no longer replaces a Deliverable's contributing departments.** On a row an abandonment created first, an older event fills `contributing_department_ids` only while the list is empty, as it does every other column.
 - **A caller the mesh route does not admit now pages.** `TenderReportingCrossTenantViolation` reads `caller_not_admitted` beside `tenancy_violation` and names the event in its summary; the runbook gains the step for it.
 - **Readiness holds no longer on a hung peer.** `/readyz` reports a peer that has not answered within the one-second deadline as unavailable, whether or not its ping honours the context.

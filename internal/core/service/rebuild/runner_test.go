@@ -518,6 +518,42 @@ func TestAnApplyThatFailsTwiceIsRetriedAndTheRebuildGoesOn(t *testing.T) {
 	assert.Contains(t, w.log, "flip 2 "+snap1.Format(time.RFC3339))
 }
 
+func TestAPassingFaultOfALeaseExtensionOrTheFlipIsRetriedAndTheRebuildGoesOn(t *testing.T) {
+	cases := map[string]func(w *world){
+		"the extension after a page": func(w *world) {
+			w.extend = func(call int) (bool, error) {
+				if call == 1 {
+					return false, errBang
+				}
+				return true, nil
+			}
+		},
+		"the flip": func(w *world) {
+			failed := false
+			w.flip = func() (bool, error) {
+				if !failed {
+					failed = true
+					return false, errBang
+				}
+				return true, nil
+			}
+		},
+	}
+	for name, setup := range cases {
+		w := newWorld(t)
+		w.claims = [][]uuid.UUID{{tenant}}
+		setup(w)
+
+		_, err := w.runner(false).Tick(t.Context())
+
+		require.NoError(t, err, name)
+		assert.Zero(t, w.failures, name)
+		assert.Len(t, w.durations, 1, name)
+		assert.Equal(t, []time.Duration{15 * time.Second}, w.waits, name)
+		assert.Equal(t, 1, w.exportCall["tender"], name+": no page is read again")
+	}
+}
+
 func TestAnExtensionThatErrorsWhileWaitingDoesNotStopTheRetry(t *testing.T) {
 	w := newWorld(t)
 	w.claims = [][]uuid.UUID{{tenant}}

@@ -125,7 +125,9 @@ func (r *Runner) rebuild(ctx context.Context, tenant uuid.UUID) {
 
 	snapshot, err := r.fill(ctx, tenant, generation)
 	if err == nil {
-		err = r.flip(ctx, tenant, generation, snapshot)
+		err = r.retry(ctx, tenant, generation, "flip the generation", false, func() error {
+			return r.flip(ctx, tenant, generation, snapshot)
+		})
 	}
 	switch {
 	case errors.Is(err, port.ErrTenantDeleted) || errors.Is(err, port.ErrLeaseLost):
@@ -249,7 +251,7 @@ func (r *Runner) page(ctx context.Context, tenant uuid.UUID, generation int32, w
 		}
 	}
 	r.d.Beat()
-	return r.extend(ctx, tenant, generation)
+	return r.retry(ctx, tenant, generation, "extend the lease", false, func() error { return r.extend(ctx, tenant, generation) })
 }
 
 // apply writes the commands to the rebuilding generation unless the tenant was deleted or is rebuilt under another
