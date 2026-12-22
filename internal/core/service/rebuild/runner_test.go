@@ -415,17 +415,33 @@ func TestAFailedPageIsRetriedWithBackoffThatDoublesToItsCapAndTheLeaseIsExtended
 
 	require.NoError(t, err)
 	assert.Zero(t, w.failures, "the page answered on the eighth attempt")
-	minute := time.Minute
-	assert.Equal(t, []time.Duration{
-		15 * time.Second,
-		30 * time.Second,
-		minute,
-		minute, minute,
-		minute, minute, minute, minute,
-		minute, minute, minute, minute, minute,
-		minute, minute, minute, minute, minute,
-	}, w.waits, "15 s doubling to 5 minutes, each wait in chunks of half the lease")
-	assert.Equal(t, 19+8, w.extended, "one extension per waited chunk and one after each of the eight pages")
+	want := []time.Duration{15 * time.Second}
+	for range 35 { // 30, 60, 120, 240, 300 and 300 s
+		want = append(want, 30*time.Second)
+	}
+	assert.Equal(t, want, w.waits, "15 s doubling to 5 minutes, each wait in chunks of at most 30 s")
+	assert.Equal(t, 36+8, w.extended, "one extension per waited chunk and one after each of the eight pages")
+}
+
+func TestAWaitUnderALongLeaseTicksTheLivenessWellInsideTheStallLimit(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.export = func(string, string, int) (port.ExportPage, error) { return port.ExportPage{}, errBang }
+	r := w.runner(false)
+	r.cfg.LeaseSeconds = 3600
+	var ticksBefore []int
+	w.waitHook = func(int) { ticksBefore = append(ticksBefore, w.beats) }
+
+	_, err := r.Tick(t.Context())
+
+	require.NoError(t, err)
+	require.NotEmpty(t, w.waits)
+	for i, d := range w.waits {
+		assert.LessOrEqual(t, d, 30*time.Second, "wait %d", i) // the liveness fails after 90 s without a tick
+	}
+	for i := 1; i < len(ticksBefore); i++ {
+		assert.Greater(t, ticksBefore[i], ticksBefore[i-1], "a tick between waits %d and %d", i-1, i)
+	}
 }
 
 func TestARebuildGivesUpAfterTwelveFailedAttemptsAndLeavesTheLeaseToExpire(t *testing.T) {

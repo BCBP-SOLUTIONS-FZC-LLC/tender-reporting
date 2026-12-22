@@ -29,6 +29,7 @@ All notable changes are listed here, newest first. Versions follow `VERSIONING.m
 - **A first install can run its migration.** The migrator's ServiceAccount and the migration Job's NetworkPolicy are hooks ahead of the Job; `make helm-check` checks it.
 - **The first security event and the first missing Catalog code alert.** The security event series start at 0, and `TenderReportingCatalogCodeMissing` also sees a code's series that first appears already counting.
 - **A task and its Deliverable applied at the same moment are linked.** Every command of a Tender takes one advisory lock per Tender and generation before it writes, which also keeps a rebuild page and a live event of one Tender from deadlocking.
+- **A long `REBUILD_LEASE_SECONDS` no longer restarts the worker.** A rebuild's retry wait ticks the liveness at least every 30 seconds, whatever the lease.
 - **An older event no longer replaces a Deliverable's contributing departments.** On a row an abandonment created first, an older event fills `contributing_department_ids` only while the list is empty, as it does every other column.
 - **A caller the mesh route does not admit now pages.** `TenderReportingCrossTenantViolation` reads `caller_not_admitted` beside `tenancy_violation` and names the event in its summary; the runbook gains the step for it.
 - **Readiness holds no longer on a hung peer.** `/readyz` reports a peer that has not answered within the one-second deadline as unavailable, whether or not its ping honours the context.

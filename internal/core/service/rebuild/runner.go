@@ -387,9 +387,13 @@ func (r *Runner) retry(ctx context.Context, tenant uuid.UUID, generation int32, 
 	}
 }
 
-// pause waits d in chunks of half the lease, extending the lease and ticking the liveness after each (LLD §7.1 item 2).
+// maxWaitChunk keeps the ticks of a wait well inside the 90 s after which the worker's liveness fails (LLD §7.1 item 2).
+const maxWaitChunk = 30 * time.Second
+
+// pause waits d in chunks of half the lease, at most maxWaitChunk, extending the lease and ticking the liveness after
+// each (LLD §7.1 item 2).
 func (r *Runner) pause(ctx context.Context, tenant uuid.UUID, generation int32, d time.Duration) error {
-	chunk := time.Duration(r.cfg.LeaseSeconds) * time.Second / 2
+	chunk := min(time.Duration(r.cfg.LeaseSeconds)*time.Second/2, maxWaitChunk)
 	for d > 0 {
 		step := min(d, chunk)
 		if err := r.d.Waiter.Wait(ctx, step); err != nil {
