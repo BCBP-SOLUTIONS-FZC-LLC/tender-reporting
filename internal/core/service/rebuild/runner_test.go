@@ -304,7 +304,7 @@ func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t 
 	assert.Equal(t, 1, n)
 	assert.Equal(t, []string{
 		"gauge", "claim 120 1", "purge false 1000",
-		"export tender \"\"","apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
+		"export tender \"\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export tender \"p2\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export deliverable \"\"", "extend 2 120",
 		"export section \"\"", "extend 2 120",
