@@ -199,8 +199,13 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tr_tenant_delete') THEN CREATE ROLE tr_tenant_delete NOSUPERUSER NOBYPASSRLS NOLOGIN; END IF;
 END $$;
 
--- The API reaches the deletion role only through SET LOCAL ROLE.
-GRANT tr_tenant_delete TO tr_app WITH INHERIT FALSE, SET TRUE;
+-- The API reaches the deletion role only through SET LOCAL ROLE. Where the platform's role setup made the roles it
+-- also made this membership, and the migration role may not grant it again (LLD §6.1 item 3).
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE roleid = 'tr_tenant_delete'::regrole AND member = 'tr_app'::regrole) THEN
+    GRANT tr_tenant_delete TO tr_app WITH INHERIT FALSE, SET TRUE;
+  END IF;
+END $$;
 
 GRANT USAGE ON SCHEMA public TO tr_app, tr_worker, tr_system, tr_tenant_delete;
 
@@ -248,9 +253,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
 $$;
 
 REVOKE EXECUTE ON FUNCTION claim_rebuild_requests(int, int), reporting_gauges() FROM PUBLIC;
+-- Granted while the migration role still owns the functions.
+GRANT EXECUTE ON FUNCTION claim_rebuild_requests(int, int), reporting_gauges() TO tr_worker;
+-- A new owner needs CREATE on the schema, unless the migration role is a superuser; tr_system holds it only for this.
+GRANT CREATE ON SCHEMA public TO tr_system;
 ALTER FUNCTION claim_rebuild_requests(int, int) OWNER TO tr_system;
 ALTER FUNCTION reporting_gauges() OWNER TO tr_system;
-GRANT EXECUTE ON FUNCTION claim_rebuild_requests(int, int), reporting_gauges() TO tr_worker;
+REVOKE CREATE ON SCHEMA public FROM tr_system;
 
 -- The inbox: the platform migration ran first. The consumers write it in the effect transaction, and the prune job
 -- deletes its old rows. It carries no tenant and no row-level security.
