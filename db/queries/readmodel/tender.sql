@@ -36,9 +36,9 @@ VALUES (@tenant_id, @generation, @tender_id, @received_at)
 ON CONFLICT (tenant_id, generation, tender_id) DO UPDATE
 SET received_at = COALESCE(rm_tender.received_at, EXCLUDED.received_at), updated_at = now();
 
--- name: LockTenderRestriction :exec
--- Held to the end of the transaction by both commands that write the restricted flag of an outcome row, so neither
--- misses the row the other has not yet committed (LLD §2.2 item 5).
+-- name: LockTender :exec
+-- Held to the end of the transaction by every command of a Tender, so the restriction and the outcome, and a task and
+-- its Deliverable, see each other's row (LLD §2.2 items 5 and 9).
 SELECT pg_advisory_xact_lock(hashtextextended(@lock_key::text, 0));
 
 -- name: SetTenderRestricted :exec

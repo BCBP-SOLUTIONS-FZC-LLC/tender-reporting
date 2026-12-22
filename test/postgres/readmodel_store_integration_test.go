@@ -4,6 +4,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"testing"
 	"time"
@@ -660,12 +661,16 @@ func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
 	assert.ErrorContains(t, err, "unknown command")
 }
 
-// inOpenTx starts a transaction on its own connection, reports that connection's backend, applies cmd, closes applied
-// and commits once release closes.
-func (r *storeRig) inOpenTx(cmd readmodel.Command, release <-chan struct{}) (backend <-chan int, applied <-chan struct{}, done <-chan error) {
+// inOpenTx starts a transaction on its own connection, reports that connection's backend, applies cmd, closes applied,
+// and once release closes applies then and commits. A rerun of the transaction, as after a deadlock, is an error.
+func (r *storeRig) inOpenTx(cmd readmodel.Command, release <-chan struct{}, then ...readmodel.Command) (backend <-chan int, applied <-chan struct{}, done <-chan error) {
 	pids, ok, finished := make(chan int, 1), make(chan struct{}), make(chan error, 1)
+	runs := 0
 	go func() {
 		finished <- r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+			if runs++; runs > 1 {
+				return errors.New("the transaction was rerun")
+			}
 			var pid int
 			if err := postgres.Exec(ctx, r.pool, func(db postgres.DBTX) error {
 				return db.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
@@ -681,10 +686,81 @@ func (r *storeRig) inOpenTx(cmd readmodel.Command, release <-chan struct{}) (bac
 			case <-release:
 			case <-r.t.Context().Done(): // a failed assertion ends the test, which must not leave the transaction open
 			}
+			for _, c := range then {
+				if err := r.store.Apply(ctx, r.tenant, 1, c); err != nil {
+					return err
+				}
+			}
 			return nil
 		})
 	}()
 	return pids, ok, finished
+}
+
+// overlap holds a transaction open after first, runs second (and alongside) in another one until it waits for the
+// first or has applied, then lets the first apply then and commit. It reports whether the second waited.
+func (r *storeRig) overlap(first, second readmodel.Command, alongside, then []readmodel.Command) (waited bool) {
+	r.t.Helper()
+	t := r.t
+	release, open := make(chan struct{}), make(chan struct{})
+	close(open)
+	firstPID, firstApplied, firstDone := r.inOpenTx(first, release, then...)
+	holder := waitFor(t, firstPID, "the first transaction")
+	waitFor(t, firstApplied, "the first command")
+	secondPID, secondApplied, secondDone := r.inOpenTx(second, open, alongside...)
+	waiter := waitFor(t, secondPID, "the second transaction")
+
+	stat := admin(t)
+	require.Eventually(t, func() bool {
+		select {
+		case <-secondApplied:
+			return true
+		default:
+		}
+		err := stat.QueryRow(context.Background(), `SELECT $1::int = ANY(pg_blocking_pids($2::int))`, holder, waiter).Scan(&waited)
+		return err == nil && waited
+	}, 60*time.Second, 10*time.Millisecond)
+	close(release)
+	require.NoError(t, waitFor(t, firstDone, "the first commit"))
+	require.NoError(t, waitFor(t, secondDone, "the second commit"))
+	return waited
+}
+
+func TestATaskAndItsDeliverableInFlightTogetherEndUpLinked(t *testing.T) {
+	for name, taskFirst := range map[string]bool{"task first": true, "deliverable first": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newStoreRig(t)
+			tender, stage, dept, taskID, deliverable := newID(), newID(), newID(), newID(), newID()
+			var first, second readmodel.Command = readmodel.TaskCreated{Task: readmodel.Task{
+				TaskID: taskID, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{},
+			}}, readmodel.Deliverable{
+				DeliverableID: deliverable, TenderID: tender, StageID: stage, DeliverableKey: "k", OwningDepartmentID: dept,
+				ContributingDepartmentIDs: []uuid.UUID{}, State: "in_preparation", PrepareNodeKey: sptr("prep"),
+				RecordVersion: 1, OccurredAt: t0, Seq: 1,
+			}
+			if !taskFirst {
+				first, second = second, first
+			}
+
+			waited := r.overlap(first, second, nil, nil)
+
+			assert.Equal(t, &deliverable, r.task(taskID).Deliver)
+			assert.True(t, waited, "the second command ran while the first transaction was open")
+		})
+	}
+}
+
+// A rebuild page writes a Tender's row and only later, in the same transaction, a command of the Tender that an event
+// transaction also serialises on.
+func TestARebuildPageAndAnEventOfOneTenderDoNotDeadlock(t *testing.T) {
+	r := newStoreRig(t)
+	tender := newID()
+	state := readmodel.TenderState{TenderID: tender, Seq: 1, State: "received", StateChangedAt: t0}
+	restricted := readmodel.TenderRestricted{TenderID: tender}
+
+	waited := r.overlap(state, restricted, []readmodel.Command{state}, []readmodel.Command{restricted})
+
+	assert.True(t, waited, "the event ran while the page was open")
 }
 
 func TestARestrictionAndAnOutcomeInFlightTogetherLeaveTheOutcomeRestricted(t *testing.T) {
