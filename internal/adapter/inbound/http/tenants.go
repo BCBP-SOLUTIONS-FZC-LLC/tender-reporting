@@ -55,9 +55,13 @@ type rebuildRequest struct {
 
 // readRebuildRequest reads the optional body: nothing, or one object with only a cutoff.
 func readRebuildRequest(c *gin.Context) (*time.Time, error) {
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxRebuildBody))
+	// One byte past the bound tells a longer body from one that fills it; a cut body could lose its cutoff.
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxRebuildBody+1))
 	if err != nil {
 		return nil, errcode.New(errcode.ValidationFailed, "The body cannot be read.")
+	}
+	if len(raw) > maxRebuildBody {
+		return nil, errcode.New(errcode.ValidationFailed, "The body is longer than a rebuild request can be.")
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return nil, nil
