@@ -48,6 +48,12 @@ func New(reg gincommon.Registerer) (*Metrics, error) {
 	var err error
 	m.securityEvents, err = reuse(gincommon.NewCounterVec(reg, prefix+"security_events_total", "Security events by name.", "event"))
 	add(err)
+	// increase() over a series that first appears at 1 is 0, so the events the pager watches exist from the start.
+	if err == nil {
+		for _, event := range []string{"tenancy_violation", "caller_not_admitted"} {
+			m.securityEvents.WithLabelValues(event)
+		}
+	}
 	m.catalogMissing, err = reuse(gincommon.NewCounterVec(reg, prefix+"catalog_code_missing_total", "Department codes the Catalog no longer knows.", "code"))
 	add(err)
 	m.eventsDropped, err = reuse(gincommon.NewCounterVec(reg, prefix+"events_dropped_total", "Events dropped, by reason.", "reason"))

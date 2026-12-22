@@ -239,7 +239,11 @@ groups:
       runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#rebuild
   - alert: TenderReportingCatalogCodeMissing
     expr: |
-      sum by (domain, service, environment, code) (increase(tender_management_tender_reporting_catalog_code_missing_total{service="tender-reporting"}[30m])) > 0
+      sum by (domain, service, environment, code) (
+        (tender_management_tender_reporting_catalog_code_missing_total{service="tender-reporting"}
+          unless tender_management_tender_reporting_catalog_code_missing_total{service="tender-reporting"} offset 30m)
+        or increase(tender_management_tender_reporting_catalog_code_missing_total{service="tender-reporting"}[30m])
+      ) > 0
     labels:
       severity: ticket
     annotations:

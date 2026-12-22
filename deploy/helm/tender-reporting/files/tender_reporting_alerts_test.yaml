@@ -518,11 +518,29 @@ tests:
 - interval: 1m
   input_series:
   - series: tender_management_tender_reporting_catalog_code_missing_total{domain="tender_management", service="tender-reporting", environment="prod", code="CONTRACTS"}
-    values: 1x5
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingCatalogCodeMissing
+    exp_alerts: []
+# A code is a label the service learns from a peer, so its series first appears already counting.
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_catalog_code_missing_total{domain="tender_management", service="tender-reporting", environment="prod", code="TENDER_BD"}
+    values: _ _ 1 1 1
   alert_rule_test:
   - eval_time: 4m
     alertname: TenderReportingCatalogCodeMissing
-    exp_alerts: []
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        code: TENDER_BD
+        severity: ticket
+      exp_annotations:
+        summary: The Catalog no longer knows the department code TENDER_BD
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#catalog-code
 # The last success is 5900 s old at 100 minutes, inside the 7200 s stale-after time.
 - interval: 1m
   input_series:
