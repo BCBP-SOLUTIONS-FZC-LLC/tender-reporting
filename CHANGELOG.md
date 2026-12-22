@@ -18,5 +18,6 @@ All notable changes are listed here, newest first. Versions follow `VERSIONING.m
 
 ### Fixed
 
+- **An older event no longer replaces a Deliverable's contributing departments.** On a row an abandonment created first, an older event fills `contributing_department_ids` only while the list is empty, as it does every other column.
 - **A caller the mesh route does not admit now pages.** `TenderReportingCrossTenantViolation` reads `caller_not_admitted` beside `tenancy_violation` and names the event in its summary; the runbook gains the step for it.
 - **Readiness holds no longer on a hung peer.** `/readyz` reports a peer that has not answered within the one-second deadline as unavailable, whether or not its ping honours the context.

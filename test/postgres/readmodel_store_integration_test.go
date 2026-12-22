@@ -187,6 +187,29 @@ func TestAbandonmentFirstCreatesTheRowAndALaterEventFillsOnlyEmptyColumns(t *tes
 	assert.Equal(t, stage, *stageID)
 }
 
+func TestAnOlderEventDoesNotReplaceTheContributingDepartmentsAnEarlierOneFilled(t *testing.T) {
+	r := newStoreRig(t)
+	tender, deliverable, stage, dept := newID(), newID(), newID(), newID()
+	first, second := newID(), newID()
+	contributing := func() (ids []uuid.UUID) {
+		r.queryArgs(`SELECT contributing_department_ids FROM rm_deliverable WHERE tenant_id = $1 AND deliverable_id = $2`,
+			[]any{deliverable}, &ids)
+		return ids
+	}
+	r.apply(1, readmodel.DeliverableAbandoned{DeliverableID: deliverable, TenderID: tender, StageID: stage, OwningDepartmentID: dept, OccurredAt: t2, Seq: 10})
+
+	older := readmodel.Deliverable{
+		DeliverableID: deliverable, TenderID: tender, StageID: stage, DeliverableKey: "technical_offer", OwningDepartmentID: dept,
+		ContributingDepartmentIDs: []uuid.UUID{first}, State: "in_review", RecordVersion: 4, OccurredAt: t1, Seq: 5,
+	}
+	r.apply(1, older)
+	assert.Equal(t, []uuid.UUID{first}, contributing())
+
+	older.ContributingDepartmentIDs, older.RecordVersion, older.OccurredAt, older.Seq = []uuid.UUID{second}, 2, t0, 3
+	r.apply(1, older)
+	assert.Equal(t, []uuid.UUID{first}, contributing())
+}
+
 func TestSectionRecordAndOutcomeRowsKeepTheirNewestSequence(t *testing.T) {
 	r := newStoreRig(t)
 	tender, deliverable, section, record, outcome := newID(), newID(), newID(), newID(), newID()
