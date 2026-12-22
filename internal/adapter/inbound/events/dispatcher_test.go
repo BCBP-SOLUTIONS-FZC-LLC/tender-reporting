@@ -201,6 +201,30 @@ func TestHandleAcknowledgesAnEventOfADeletedTenant(t *testing.T) {
 	assert.Empty(t, r.dlq.Sent())
 }
 
+// failingDLQ refuses every send, as an unreachable dead-letter queue does.
+type failingDLQ struct {
+	*mock.DLQPublisher
+	err   error
+	sends int
+}
+
+func (f *failingDLQ) SendToDLQ(context.Context, string, []byte, map[string]string, string) error {
+	f.sends++
+	return f.err
+}
+
+func TestHandleLeavesAMessageForRedeliveryWhenTheDeadLetterSendFails(t *testing.T) {
+	r := newRig(t, readmodel.StreamTender)
+	dlq := &failingDLQ{DLQPublisher: r.dlq, err: errors.New("queue unreachable")}
+	r.cons.SetHandler(NewDispatcher(readmodel.StreamTender, ConsumerTender, r.claim, r.ingest, dlq, r.metrics, r.log).Handle)
+
+	err := r.cons.Inject(envelope("", "TenderRestricted", restricted()))
+
+	assert.ErrorIs(t, err, dlq.err)
+	assert.Equal(t, 1, dlq.sends)
+	assert.Zero(t, r.claim.calls)
+}
+
 func TestHandleWithoutASourceMessageFailsTheDeadLetter(t *testing.T) {
 	r := newRig(t, readmodel.StreamTender)
 	d := NewDispatcher(readmodel.StreamTender, ConsumerTender, r.claim, r.ingest, r.dlq, r.metrics, r.log)

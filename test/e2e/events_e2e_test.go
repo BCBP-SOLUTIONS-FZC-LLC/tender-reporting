@@ -74,15 +74,18 @@ func (q *queues) create(t *testing.T, name string, attrs map[string]string) {
 
 func (q *queues) url(name string) string { return fmt.Sprintf("%s/%s/%s", q.endpoint, flociAcct, name) }
 
-func (q *queues) send(t *testing.T, name, tenant, eventType string, at time.Time, data map[string]any) {
+// send puts one event on the named queue and returns its envelope id.
+func (q *queues) send(t *testing.T, name, tenant, eventType string, at time.Time, data map[string]any) string {
 	t.Helper()
+	id := uuid.NewString()
 	body, err := json.Marshal(map[string]any{
-		"id": uuid.NewString(), "type": eventType, "source": "e2e", "specversion": "1.0", "tenant_id": tenant,
+		"id": id,"type": eventType, "source": "e2e", "specversion": "1.0", "tenant_id": tenant,
 		"time": at.Format(time.RFC3339), "data": data,
 	})
 	require.NoError(t, err)
 	_, err = q.client.SendMessage(context.Background(), &sqs.SendMessageInput{QueueUrl: aws.String(q.url(name)), MessageBody: aws.String(string(body))})
 	require.NoError(t, err)
+	return id
 }
 
 // receiveOne waits, within the deadline, for one message on the named queue.
@@ -139,10 +142,10 @@ func TestWorkerAppliesTenderAndEngineEventsFromItsQueuesAndDeadLettersAPoisonOne
 	// test's runner does not claim it first.
 	t.Cleanup(func() { forgetTenantState(t, tenant) })
 	now := time.Now().UTC().Add(-time.Minute)
-	q.send(t, "tender-reporting-q", tenant.String(), "TenderDetailsChanged", now, map[string]any{
+	tenderEvent := q.send(t, "tender-reporting-q", tenant.String(), "TenderDetailsChanged", now, map[string]any{
 		"tender_id": tender, "chain_seq": 1, "restricted": false, "sector": "energy",
 	})
-	q.send(t, "wf-workflow-reporting-q", tenant.String(), "WorkflowTaskCreated", now, map[string]any{
+	engineEvent := q.send(t, "wf-workflow-reporting-q", tenant.String(), "WorkflowTaskCreated", now, map[string]any{
 		"subject_id": tender.String(), "business_key": stage.String(), "task_id": task, "node_key": "prep", "department_id": uuid.New(),
 		"assignee_user_ids": []uuid.UUID{uuid.New()},
 	})
@@ -150,6 +153,10 @@ func TestWorkerAppliesTenderAndEngineEventsFromItsQueuesAndDeadLettersAPoisonOne
 
 	assert.True(t, eventually(t, `SELECT 1 FROM rm_tender WHERE tenant_id = $1 AND tender_id = $2 AND sector = 'energy'`, tenant, tender), "the Tender event applied")
 	assert.True(t, eventually(t, `SELECT 1 FROM rm_task WHERE tenant_id = $1 AND task_id = $2`, tenant, task), "the engine event applied")
+	// The claim commits with the rows the two assertions above found (LLD §3.9).
+	claim := `SELECT 1 FROM processed_events WHERE event_id = $1::uuid AND consumer = $2`
+	assert.True(t, eventually(t, claim, tenderEvent, "tender_reporting"), "the Tender queue claims under its own inbox key")
+	assert.True(t, eventually(t, claim, engineEvent, "wf_reporting"), "the engine queue claims under its own inbox key")
 	assert.True(t, eventually(t, `SELECT 1 FROM tenant_state WHERE tenant_id = $1 AND (rebuild_requested_at IS NOT NULL OR rebuilding_generation IS NOT NULL)`, tenant), "the first event requested a rebuild, which the runner may already hold")
 	assert.Contains(t, q.receiveOne(t, "tender-reporting-q-dlq"), "TenderRestricted", "the poison event went to the dead-letter queue")
 	assert.Equal(t, 0, p.terminate(t), p.out.String())
