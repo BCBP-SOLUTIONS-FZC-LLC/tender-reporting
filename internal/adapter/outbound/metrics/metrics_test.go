@@ -246,3 +246,7 @@ func TestPushGroupsByCronJobWithPostSemantics(t *testing.T) {
 	assert.Equal(t, "/metrics/job/tender-reporting-jobs/cronjob/inbox-prune", path)
 	assert.NotEmpty(t, body)
 }
+
+func TestPushWithNoPushgatewayDoesNothing(t *testing.T) {
+	require.NoError(t, Push(context.Background(), "", "inbox-prune", prometheus.NewRegistry()))
+}
