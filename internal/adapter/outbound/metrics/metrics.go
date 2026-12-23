@@ -7,7 +7,6 @@ import (
 	"errors"
 	"time"
 
-	events "github.com/BCBP-SOLUTIONS-FZC-LLC/platform-events/v2/pkg/events"
 	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-gincommon/v2/pkg/gincommon"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -65,7 +64,8 @@ func New(reg gincommon.Registerer) (*Metrics, error) {
 	add(err)
 	m.oldestSeeding, err = reuse(gincommon.NewGauge(reg, prefix+"oldest_seeding_age_seconds", "Age of the oldest tenant still seeding."))
 	add(err)
-	m.dependency, err = dependencyHistogram(reg)
+	// The platform's shared histogram, which platform-events also records its SQS calls in (LLD §7.4 item 2).
+	m.dependency, err = gincommon.NewSharedHistogramVec(reg, "platform_dependency_request_seconds")
 	add(err)
 	m.lastSuccess, err = reuse(gincommon.NewGaugeVec(reg, prefix+"job_last_success_timestamp_seconds", "Time of the last run that finished every item."))
 	add(err)
@@ -114,31 +114,6 @@ func (m *Metrics) JobRun(_ string, r port.JobRun) {
 	if r.Outcome == port.JobSuccess {
 		m.lastSuccess.WithLabelValues().Set(float64(r.At.Unix()))
 	}
-}
-
-const dependencyMetric = "platform_dependency_request_seconds"
-
-var dependencyBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
-
-// dependencyHistogram gives platform_dependency_request_seconds (LLD §7.4 item 2). The service starts platform-events
-// first, which registers this histogram with its own help text for its SQS calls, and the help text of the
-// platform-gincommon registry differs, so gincommon.NewSharedHistogramVec conflicts with it. A collector built with
-// platform-events' help text is the same descriptor, so registering it hands back the one platform-events holds.
-func dependencyHistogram(reg gincommon.Registerer) (*gincommon.HistogramVec, error) {
-	if reg == nil {
-		reg = gincommon.MetricsRegisterer()
-	}
-	var help string
-	for _, e := range events.MetricsRegistry() {
-		if e.Name == dependencyMetric {
-			help = e.HelpText()
-		}
-	}
-	// metric-guard: shared with platform-events
-	h := prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name: dependencyMetric, Help: help, ConstLabels: gincommon.MetricsConstLabels(), Buckets: dependencyBuckets,
-	}, []string{"dependency", "operation", "outcome"})
-	return reuse(h, reg.Register(h))
 }
 
 // reuse takes the collector already registered under the same name, so building the metrics twice in one process, as a

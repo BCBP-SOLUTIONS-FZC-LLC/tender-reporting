@@ -24,24 +24,58 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestTheDependencyHistogramIsTheOnePlatformEventsRegistered(t *testing.T) {
-	reg := prometheus.NewRegistry()
-	_, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), reg)
-	require.NoError(t, err)
-
-	m, err := New(reg)
-	require.NoError(t, err)
-	m.DependencyRequest("catalog", "departments", "success", time.Millisecond)
-
-	families, err := reg.Gather()
-	require.NoError(t, err)
-	var series int
-	for _, f := range families {
-		if f.GetName() == "platform_dependency_request_seconds" {
-			series += len(f.GetMetric())
-		}
+func TestPlatformEventsAndTheServiceShareTheDependencyHistogramInEitherOrder(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	initEvents := func(t *testing.T, reg *prometheus.Registry) {
+		warnings, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), reg)
+		require.NoError(t, err)
+		assert.Empty(t, warnings, "platform-events had a registration refused")
 	}
-	assert.Equal(t, 1, series)
+
+	for name, eventsFirst := range map[string]bool{"platform-events first": true, "service first": false} {
+		t.Run(name, func(t *testing.T) {
+			reg := prometheus.NewRegistry()
+			if eventsFirst {
+				initEvents(t, reg)
+			}
+			m, err := New(reg)
+			require.NoError(t, err)
+			if !eventsFirst {
+				initEvents(t, reg)
+			}
+
+			m.DependencyRequest("catalog", "departments", "success", time.Millisecond)
+			// A cancelled call is recorded by platform-events and reaches no network.
+			queues, err := events.NewQueueInspector(events.QueueInspectorConfig{Region: "eu-west-1", EndpointURL: "http://127.0.0.1:1"})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err = queues.Stats(ctx, "http://127.0.0.1:1/000000000000/q")
+			require.Error(t, err)
+
+			families, err := reg.Gather()
+			require.NoError(t, err)
+			bounds := map[string][]float64{}
+			for _, f := range families {
+				if f.GetName() != "platform_dependency_request_seconds" {
+					continue
+				}
+				for _, series := range f.GetMetric() {
+					for _, l := range series.GetLabel() {
+						if l.GetName() != "dependency" {
+							continue
+						}
+						for _, b := range series.GetHistogram().GetBucket() {
+							bounds[l.GetValue()] = append(bounds[l.GetValue()], b.GetUpperBound())
+						}
+					}
+				}
+			}
+			preset := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
+			assert.Equal(t, map[string][]float64{"catalog": preset, "sqs": preset}, bounds)
+		})
+	}
 }
 
 func TestTheCountersOfFixedNamesStartAtZero(t *testing.T) {
