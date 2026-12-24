@@ -15,6 +15,7 @@ All notable changes are listed here, newest first. Versions follow `VERSIONING.m
 ### Changed
 
 - platform-events v2.7.0. `platform_dependency_request_seconds` is now the platform's shared histogram and keeps the 30 s bucket in every process; the other changes need nothing from the service.
+- platform-gincommon v2.13.1. It changes only the library's strict JSON binding, which the service does not use, so nothing changes for a caller.
 - platform-gincommon v2.13.0. The CronJobs push their metrics through the library, with the same job, grouping and POST semantics. A problem's `instance` is now the path as received, escapes kept, and the log entry of a classified 5xx names the Go types of its cause.
 
 ### Fixed
