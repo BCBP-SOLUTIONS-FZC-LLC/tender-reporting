@@ -134,6 +134,28 @@ func TestStartRebuildRefusesABodyThatIsNotARebuildRequest(t *testing.T) {
 	assert.Zero(t, f.requests)
 }
 
+func TestStartRebuildRefusesABodyOverItsBoundRatherThanCutIt(t *testing.T) {
+	f := &fakeTenants{next: 5}
+	r := tenantRouter(t, f)
+	tenant := uuid.New()
+	path := "/api/v1/internal/tenants/" + tenant.String() + "/rebuild"
+	request := `{"cutoff":"2026-12-01T10:00:00Z"}`
+	padded := func(size int) string { return strings.Repeat(" ", size-len(request)) + request }
+
+	// Cut at the bound, the longer body is blank, which would ask for a rebuild without its cutoff.
+	for _, body := range []string{padded(maxRebuildBody + len(request)), padded(maxRebuildBody + 1)} {
+		w := sendBody(r, "POST", path, body, asCaller(tenant, "ops/operator"))
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Contains(t, w.Body.String(), `"errorCode":"VALIDATION_FAILED"`)
+	}
+	assert.Zero(t, f.requests)
+
+	w := sendBody(r, "POST", path, padded(maxRebuildBody), asCaller(tenant, "ops/operator"))
+
+	assert.Equal(t, http.StatusAccepted, w.Code, "a body of the bound itself is read whole")
+}
+
 func TestStartRebuildOfADeletedTenantAnswers409AndAnUnreadableBodyIsRefused(t *testing.T) {
 	f := &fakeTenants{err: errcode.New(errcode.TenantDeleted, "")}
 	tenant := uuid.New()

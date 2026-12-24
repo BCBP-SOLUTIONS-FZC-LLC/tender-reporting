@@ -145,7 +145,7 @@ func (d detailsIn) command() TenderDetails {
 
 func withRestricted(cmds []Command, restricted bool, tenderID uuid.UUID) []Command {
 	if restricted {
-		cmds = append(cmds, TenderRestricted{TenderID: tenderID})
+		return append([]Command{TenderRestricted{TenderID: tenderID}}, cmds...)
 	}
 	return cmds
 }

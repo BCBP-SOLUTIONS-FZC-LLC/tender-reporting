@@ -278,7 +278,8 @@ func taskItem(subject string) readmodel.OpenTask {
 func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t *testing.T) {
 	w := newWorld(t)
 	w.claims = [][]uuid.UUID{{tenant}}
-	w.purges = []bool{true, false}
+	// Nothing to remove before the rebuild; two batches after it.
+	w.purges = []bool{false, true, false}
 	w.export = func(kind, cursor string, _ int) (port.ExportPage, error) {
 		switch {
 		case kind == "tender" && cursor == "":
@@ -302,7 +303,7 @@ func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t 
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Equal(t, []string{
-		"gauge", "claim 120 1",
+		"gauge", "claim 120 1", "purge false 1000",
 		"export tender \"\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export tender \"p2\"", "apply 2 readmodel.TenderState", "apply 2 readmodel.TenderDetails", "apply 2 readmodel.TenderDepartments", "apply 2 readmodel.TenderReceived", "extend 2 120",
 		"export deliverable \"\"", "extend 2 120",
@@ -319,6 +320,41 @@ func TestRebuildReadsEveryKindThenBothTaskStatusesAndFlipsOnTheNewestSnapshot(t 
 	assert.Zero(t, w.failures)
 	assert.Equal(t, []time.Duration{time.Minute}, w.seedAge)
 	assert.Positive(t, w.beats)
+}
+
+func TestARebuildFirstRemovesTheGenerationsNoLongerNeededAndKeepsItsLeaseBetweenBatches(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.purges = []bool{true, true, false}
+	// Every page fails, so the rebuild never reaches the cleanup that follows a flip.
+	w.export = func(string, string, int) (port.ExportPage, error) { return port.ExportPage{}, errBang }
+
+	_, err := w.runner(false).Tick(t.Context())
+
+	require.NoError(t, err)
+	require.Greater(t, len(w.log), 8)
+	assert.Equal(t, []string{
+		"gauge", "claim 120 1", "purge false 1000", "extend 2 120", "purge false 1000", "extend 2 120", "purge false 1000",
+		`export tender ""`,
+	}, w.log[:8])
+}
+
+func TestARebuildWhoseLeaseIsLostWhileItRemovesOldGenerationsReadsNothing(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.purges = []bool{true, true}
+	w.extend = func(int) (bool, error) {
+		other := int32(5)
+		w.state.RebuildingGeneration = &other
+		return false, nil
+	}
+
+	_, err := w.runner(false).Tick(t.Context())
+
+	require.NoError(t, err)
+	assert.Zero(t, w.failures)
+	assert.Empty(t, w.exportCall)
+	assert.Contains(t, w.logged, "info rebuild stopped")
 }
 
 func TestRebuildSkipsAnOpenTaskOfAnInstanceThatIsNotATender(t *testing.T) {
@@ -379,17 +415,33 @@ func TestAFailedPageIsRetriedWithBackoffThatDoublesToItsCapAndTheLeaseIsExtended
 
 	require.NoError(t, err)
 	assert.Zero(t, w.failures, "the page answered on the eighth attempt")
-	minute := time.Minute
-	assert.Equal(t, []time.Duration{
-		15 * time.Second,
-		30 * time.Second,
-		minute,
-		minute, minute,
-		minute, minute, minute, minute,
-		minute, minute, minute, minute, minute,
-		minute, minute, minute, minute, minute,
-	}, w.waits, "15 s doubling to 5 minutes, each wait in chunks of half the lease")
-	assert.Equal(t, 19+8, w.extended, "one extension per waited chunk and one after each of the eight pages")
+	want := []time.Duration{15 * time.Second}
+	for range 35 { // 30, 60, 120, 240, 300 and 300 s
+		want = append(want, 30*time.Second)
+	}
+	assert.Equal(t, want, w.waits, "15 s doubling to 5 minutes, each wait in chunks of at most 30 s")
+	assert.Equal(t, 36+8, w.extended, "one extension per waited chunk and one after each of the eight pages")
+}
+
+func TestAWaitUnderALongLeaseTicksTheLivenessWellInsideTheStallLimit(t *testing.T) {
+	w := newWorld(t)
+	w.claims = [][]uuid.UUID{{tenant}}
+	w.export = func(string, string, int) (port.ExportPage, error) { return port.ExportPage{}, errBang }
+	r := w.runner(false)
+	r.cfg.LeaseSeconds = 3600
+	var ticksBefore []int
+	w.waitHook = func(int) { ticksBefore = append(ticksBefore, w.beats) }
+
+	_, err := r.Tick(t.Context())
+
+	require.NoError(t, err)
+	require.NotEmpty(t, w.waits)
+	for i, d := range w.waits {
+		assert.LessOrEqual(t, d, 30*time.Second, "wait %d", i) // the liveness fails after 90 s without a tick
+	}
+	for i := 1; i < len(ticksBefore); i++ {
+		assert.Greater(t, ticksBefore[i], ticksBefore[i-1], "a tick between waits %d and %d", i-1, i)
+	}
 }
 
 func TestARebuildGivesUpAfterTwelveFailedAttemptsAndLeavesTheLeaseToExpire(t *testing.T) {
@@ -410,7 +462,7 @@ func TestARebuildGivesUpAfterTwelveFailedAttemptsAndLeavesTheLeaseToExpire(t *te
 	assert.Equal(t, 1, w.failures)
 	assert.Empty(t, w.durations)
 	assert.NotContains(t, strings.Join(w.log, "\n"), "flip")
-	assert.NotContains(t, strings.Join(w.log, "\n"), "purge")
+	assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), "only the removal before the rebuild")
 	assert.Contains(t, w.logged, "error rebuild failed")
 }
 
@@ -456,7 +508,7 @@ func TestARebuildStopsQuietlyWhenTheTenantIsDeletedOrTheLeaseIsLost(t *testing.T
 		require.NoError(t, err, name)
 		assert.Zero(t, w.failures, name)
 		assert.Empty(t, w.durations, name)
-		assert.NotContains(t, strings.Join(w.log, "\n"), "purge", name)
+		assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), name)
 		assert.Contains(t, strings.Join(w.logged, "\n"), "rebuild stopped", name)
 	}
 }
@@ -516,6 +568,42 @@ func TestAnApplyThatFailsTwiceIsRetriedAndTheRebuildGoesOn(t *testing.T) {
 	assert.Zero(t, w.failures)
 	assert.Equal(t, []time.Duration{15 * time.Second, 30 * time.Second}, w.waits)
 	assert.Contains(t, w.log, "flip 2 "+snap1.Format(time.RFC3339))
+}
+
+func TestAPassingFaultOfALeaseExtensionOrTheFlipIsRetriedAndTheRebuildGoesOn(t *testing.T) {
+	cases := map[string]func(w *world){
+		"the extension after a page": func(w *world) {
+			w.extend = func(call int) (bool, error) {
+				if call == 1 {
+					return false, errBang
+				}
+				return true, nil
+			}
+		},
+		"the flip": func(w *world) {
+			failed := false
+			w.flip = func() (bool, error) {
+				if !failed {
+					failed = true
+					return false, errBang
+				}
+				return true, nil
+			}
+		},
+	}
+	for name, setup := range cases {
+		w := newWorld(t)
+		w.claims = [][]uuid.UUID{{tenant}}
+		setup(w)
+
+		_, err := w.runner(false).Tick(t.Context())
+
+		require.NoError(t, err, name)
+		assert.Zero(t, w.failures, name)
+		assert.Len(t, w.durations, 1, name)
+		assert.Equal(t, []time.Duration{15 * time.Second}, w.waits, name)
+		assert.Equal(t, 1, w.exportCall["tender"], name+": no page is read again")
+	}
 }
 
 func TestAnExtensionThatErrorsWhileWaitingDoesNotStopTheRetry(t *testing.T) {
@@ -582,7 +670,9 @@ func TestADatabaseFaultFailsTheRebuildAndIsCounted(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, 1, w.failures, name)
 		assert.Empty(t, w.durations, name)
-		assert.NotContains(t, strings.Join(w.log, "\n"), "purge", name)
+		if name != "reading the tenant row" {
+			assert.Equal(t, 1, strings.Count(strings.Join(w.log, "\n"), "purge"), name)
+		}
 	}
 }
 

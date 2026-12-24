@@ -110,10 +110,12 @@ func hasRoles(c *gin.Context) bool {
 	return len(c.Request.Header.Values(headerTenantRoles)) == 1
 }
 
+// withinBounds also refuses x-departments sent twice; it may be absent.
 func withinBounds(c *gin.Context) bool {
 	roles := c.GetHeader(headerTenantRoles)
 	departments := c.GetHeader(headerDepartments)
-	return len(roles) <= maxRolesBytes && strings.Count(roles, ",") < maxRoles &&
+	return len(c.Request.Header.Values(headerDepartments)) <= 1 &&
+		len(roles) <= maxRolesBytes && strings.Count(roles, ",") < maxRoles &&
 		len(departments) <= maxDepartmentBytes && strings.Count(departments, ",") < maxDepartments
 }
 

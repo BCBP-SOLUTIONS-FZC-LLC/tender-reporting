@@ -321,25 +321,13 @@ func TestTwoEventTransactionsOfOneTenantNeverDeadlock(t *testing.T) {
 	attemptsB, doneB := r.holdOpen(r.envelope("TenderDetailsChanged", t2, r.details(newID(), 1, "b")), appliedB, releaseB)
 	// The second transaction takes its own shared lock without waiting, then queues behind the first one's update of
 	// last_applied_at. Wait until the database shows it waiting on a lock, so the interleaving is the one under test.
-	waiting := make(chan struct{})
-	go func() {
-		defer close(waiting)
-		deadline := time.After(60 * time.Second)
-		for {
-			var n int
-			err := admin(t).QueryRow(context.Background(),
-				`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%last_applied_at%'`).Scan(&n)
-			if err == nil && n > 0 {
-				return
-			}
-			select {
-			case <-deadline:
-				return
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}()
-	waitFor(t, waiting, "the second event to wait on the first")
+	stat := admin(t)
+	require.Eventually(t, func() bool {
+		var n int
+		err := stat.QueryRow(context.Background(),
+			`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%last_applied_at%'`).Scan(&n)
+		return err == nil && n > 0
+	}, 60*time.Second, 20*time.Millisecond, "the second event never waited on the first")
 
 	close(releaseA)
 

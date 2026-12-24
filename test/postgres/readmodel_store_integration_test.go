@@ -5,9 +5,11 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/BCBP-SOLUTIONS-FZC-LLC/platform-pgcommon/v2/pkg/pgcommon"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,7 @@ type storeRig struct {
 	t      *testing.T
 	tx     *postgres.Transactor
 	store  *rmstore.Store
+	pool   *pgcommon.Pool
 	tenant uuid.UUID
 }
 
@@ -30,7 +33,7 @@ func newStoreRig(t *testing.T) *storeRig {
 	t.Helper()
 	pool, err := openPool(t, postgres.RoleWorker, postgres.PoolSpec{Name: "worker", Role: postgres.RoleWorker, TenantScoped: true}, testDatabase)
 	require.NoError(t, err)
-	return &storeRig{t: t, tx: postgres.NewTransactor(pool, port.NopMetrics{}), store: rmstore.New(pool), tenant: newID()}
+	return &storeRig{t: t, tx: postgres.NewTransactor(pool, port.NopMetrics{}), store: rmstore.New(pool), pool: pool, tenant: newID()}
 }
 
 func (r *storeRig) apply(generation int32, cmds ...readmodel.Command) {
@@ -187,6 +190,29 @@ func TestAbandonmentFirstCreatesTheRowAndALaterEventFillsOnlyEmptyColumns(t *tes
 	assert.Equal(t, stage, *stageID)
 }
 
+func TestAnOlderEventDoesNotReplaceTheContributingDepartmentsAnEarlierOneFilled(t *testing.T) {
+	r := newStoreRig(t)
+	tender, deliverable, stage, dept := newID(), newID(), newID(), newID()
+	first, second := newID(), newID()
+	contributing := func() (ids []uuid.UUID) {
+		r.queryArgs(`SELECT contributing_department_ids FROM rm_deliverable WHERE tenant_id = $1 AND deliverable_id = $2`,
+			[]any{deliverable}, &ids)
+		return ids
+	}
+	r.apply(1, readmodel.DeliverableAbandoned{DeliverableID: deliverable, TenderID: tender, StageID: stage, OwningDepartmentID: dept, OccurredAt: t2, Seq: 10})
+
+	older := readmodel.Deliverable{
+		DeliverableID: deliverable, TenderID: tender, StageID: stage, DeliverableKey: "technical_offer", OwningDepartmentID: dept,
+		ContributingDepartmentIDs: []uuid.UUID{first}, State: "in_review", RecordVersion: 4, OccurredAt: t1, Seq: 5,
+	}
+	r.apply(1, older)
+	assert.Equal(t, []uuid.UUID{first}, contributing())
+
+	older.ContributingDepartmentIDs, older.RecordVersion, older.OccurredAt, older.Seq = []uuid.UUID{second}, 2, t0, 3
+	r.apply(1, older)
+	assert.Equal(t, []uuid.UUID{first}, contributing())
+}
+
 func TestSectionRecordAndOutcomeRowsKeepTheirNewestSequence(t *testing.T) {
 	r := newStoreRig(t)
 	tender, deliverable, section, record, outcome := newID(), newID(), newID(), newID(), newID()
@@ -294,6 +320,69 @@ func TestTaskEventsApplyWhateverTheirOrder(t *testing.T) {
 	assert.Equal(t, bob, *got.Lead)
 }
 
+func TestAReassignmentAndTheCreationGiveTheSameHoldersAndLeadInEveryOrder(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	alice, bob, carol := newID(), newID(), newID()
+	// The creation and the engine's open-task read name the holders before the reassignment of the lead, and the
+	// reassignment event names the new holder only.
+	for _, order := range [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		id := newID()
+		mk := func(holders ...uuid.UUID) readmodel.Task {
+			return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: holders}
+		}
+		cmds := []readmodel.Command{
+			readmodel.TaskCreated{Task: mk(alice, carol)},
+			readmodel.TaskReassigned{Task: mk(bob), OldUserID: &alice, NewUserID: bob},
+			readmodel.TaskLeadFilled{Task: mk(alice, carol), LeadUserID: alice},
+		}
+		for _, i := range order {
+			r.apply(1, cmds[i])
+		}
+
+		got := r.task(id)
+		assert.ElementsMatch(t, []uuid.UUID{bob, carol}, got.Assignees, "order %v", order)
+		if assert.NotNil(t, got.Lead, "order %v", order) {
+			assert.Equal(t, bob, *got.Lead, "order %v", order)
+		}
+	}
+}
+
+func TestReassignmentsBeforeTheCreationAreReplayedOntoItsHolders(t *testing.T) {
+	r := newStoreRig(t)
+	tender, stage, dept := newID(), newID(), newID()
+	alice, bob, carol, dave := newID(), newID(), newID(), newID()
+	type move struct {
+		from *uuid.UUID
+		to   uuid.UUID
+	}
+	for name, c := range map[string]struct {
+		moves   []move
+		holders []uuid.UUID
+		lead    uuid.UUID
+	}{
+		"handed on twice":         {[]move{{&alice, bob}, {&bob, dave}}, []uuid.UUID{carol, dave}, dave},
+		"handed back":             {[]move{{&alice, bob}, {&bob, alice}}, []uuid.UUID{alice, carol}, alice},
+		"nobody replaced":         {[]move{{nil, dave}}, []uuid.UUID{alice, carol, dave}, alice},
+		"replaced by a co-holder": {[]move{{&alice, carol}}, []uuid.UUID{carol}, carol},
+	} {
+		id := newID()
+		mk := func(holders ...uuid.UUID) readmodel.Task {
+			return readmodel.Task{TaskID: id, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: holders}
+		}
+		for _, m := range c.moves {
+			r.apply(1, readmodel.TaskReassigned{Task: mk(m.to), OldUserID: m.from, NewUserID: m.to})
+		}
+		r.apply(1, readmodel.TaskCreated{Task: mk(alice, carol)}, readmodel.TaskLeadFilled{Task: mk(alice, carol), LeadUserID: alice})
+
+		got := r.task(id)
+		assert.ElementsMatch(t, c.holders, got.Assignees, name)
+		if assert.NotNil(t, got.Lead, name) {
+			assert.Equal(t, c.lead, *got.Lead, name)
+		}
+	}
+}
+
 func TestEndedTaskNeverChangesAndAnEndBeforeCreationMakesAnEndedRow(t *testing.T) {
 	r := newStoreRig(t)
 	tender, stage, dept, alice, bob := newID(), newID(), newID(), newID(), newID()
@@ -349,16 +438,55 @@ func TestTaskMapsToItsDeliverableByTenderStageAndNodeKeyInEitherOrder(t *testing
 
 func TestEveryGenerationHoldsItsOwnRows(t *testing.T) {
 	r := newStoreRig(t)
-	tender := newID()
+	tender, deliverable, section, record, outcome, task := newID(), newID(), newID(), newID(), newID(), newID()
 
-	r.apply(1, readmodel.TenderState{TenderID: tender, Seq: 1, State: "active", StateChangedAt: t0})
-	r.apply(2, readmodel.TenderState{TenderID: tender, Seq: 1, State: "won", StateChangedAt: t0})
+	// The same ids in both generations, with a value that tells them apart and an equal sequence or version, so a write
+	// that ignored the generation would replace the other's row.
+	write := func(generation int32, mark string, rates int64) {
+		r.apply(generation,
+			readmodel.TenderState{TenderID: tender, Seq: 1, State: mark, StateChangedAt: t0},
+			readmodel.Deliverable{DeliverableID: deliverable, TenderID: tender, StageID: newID(), OwningDepartmentID: newID(), ContributingDepartmentIDs: []uuid.UUID{}, State: mark, OccurredAt: t0, Seq: 1},
+			readmodel.Section{SectionID: section, TenderID: tender, DeliverableID: deliverable, SectionState: mark, OccurredAt: t0, Seq: 1},
+			readmodel.Record{RecordID: record, RecordType: readmodel.RecordDecision, TenderID: tender, Kind: sptr(mark), OccurredAt: t0, Seq: 1},
+			readmodel.Outcome{OutcomeID: outcome, TenderID: tender, FinalState: mark, ClosedOn: t0, BidCostByCategory: map[string]string{}, Competitors: []readmodel.Competitor{}, RecordVersion: 1, Seq: 1},
+			readmodel.TaskCreated{Task: readmodel.Task{TaskID: task, TenderID: tender, StageID: newID(), NodeKey: mark, DepartmentID: newID(), AssigneeUserIDs: []uuid.UUID{}}},
+			readmodel.ExchangeRates{SettingsVersion: rates},
+		)
+	}
+	write(1, "active", 7)
+	write(2, "won", 7)
 
-	var current, rebuilding string
-	r.queryArgs(`SELECT (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 1), (SELECT state FROM rm_tender WHERE tenant_id = $1 AND generation = 2)`,
-		nil, &current, &rebuilding)
-	assert.Equal(t, "active", current)
-	assert.Equal(t, "won", rebuilding)
+	for name, column := range map[string]string{
+		"rm_tender": "state", "rm_deliverable": "state", "rm_section": "section_state", "rm_record": "kind",
+		"rm_outcome": "final_state", "rm_task": "node_key", "rm_exchange_rates": "settings_version::text",
+	} {
+		var rows []string
+		r.query(`SELECT array_agg(generation::text || ':' || `+column+` ORDER BY generation) FROM `+name+` WHERE tenant_id = $1`, &rows)
+		want := []string{"1:active", "2:won"}
+		if name == "rm_exchange_rates" {
+			want = []string{"1:7", "2:7"}
+		}
+		assert.Equal(t, want, rows, name)
+	}
+}
+
+func TestACommandStopsAtItsFirstFailingStatementAndCommitsNothing(t *testing.T) {
+	r := newStoreRig(t)
+	kept, failing := newID(), newID()
+
+	// A NUL byte is refused by the server, so the first of the task command's two statements fails. Running the second in
+	// the aborted transaction would answer "in failed SQL transaction" (25P02) instead of this error.
+	err := r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+		require.NoError(t, r.store.Apply(ctx, r.tenant, 1, readmodel.TenderState{TenderID: kept, Seq: 1, State: "active", StateChangedAt: t0}))
+		return r.store.Apply(ctx, r.tenant, 1, readmodel.TaskCreated{Task: readmodel.Task{
+			TaskID: failing, TenderID: kept, StageID: newID(), NodeKey: "a\x00b", DepartmentID: newID(), AssigneeUserIDs: []uuid.UUID{},
+		}})
+	})
+
+	assert.Equal(t, "22021", sqlState(err), "%v", err)
+	var rows int
+	r.query(`SELECT (SELECT count(*) FROM rm_tender WHERE tenant_id = $1) + (SELECT count(*) FROM rm_task WHERE tenant_id = $1)`, &rows)
+	assert.Zero(t, rows)
 }
 
 func TestOpenTaskReadFillsALeadOnlyWhereThereIsNone(t *testing.T) {
@@ -531,4 +659,149 @@ func TestStoreRefusesACommandItDoesNotKnow(t *testing.T) {
 	})
 
 	assert.ErrorContains(t, err, "unknown command")
+}
+
+// inOpenTx starts a transaction on its own connection, reports that connection's backend, applies cmd, closes applied,
+// and once release closes applies then and commits. A rerun of the transaction, as after a deadlock, is an error.
+func (r *storeRig) inOpenTx(cmd readmodel.Command, release <-chan struct{}, then ...readmodel.Command) (backend <-chan int, applied <-chan struct{}, done <-chan error) {
+	pids, ok, finished := make(chan int, 1), make(chan struct{}), make(chan error, 1)
+	runs := 0
+	go func() {
+		finished <- r.tx.RunInTenantTx(context.Background(), r.tenant, func(ctx context.Context) error {
+			if runs++; runs > 1 {
+				return errors.New("the transaction was rerun")
+			}
+			var pid int
+			if err := postgres.Exec(ctx, r.pool, func(db postgres.DBTX) error {
+				return db.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid)
+			}); err != nil {
+				return err
+			}
+			pids <- pid
+			if err := r.store.Apply(ctx, r.tenant, 1, cmd); err != nil {
+				return err
+			}
+			close(ok)
+			select {
+			case <-release:
+			case <-r.t.Context().Done(): // a failed assertion ends the test, which must not leave the transaction open
+			}
+			for _, c := range then {
+				if err := r.store.Apply(ctx, r.tenant, 1, c); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}()
+	return pids, ok, finished
+}
+
+// overlap holds a transaction open after first, runs second (and alongside) in another one until it waits for the
+// first or has applied, then lets the first apply then and commit. It reports whether the second waited.
+func (r *storeRig) overlap(first, second readmodel.Command, alongside, then []readmodel.Command) (waited bool) {
+	r.t.Helper()
+	t := r.t
+	release, open := make(chan struct{}), make(chan struct{})
+	close(open)
+	firstPID, firstApplied, firstDone := r.inOpenTx(first, release, then...)
+	holder := waitFor(t, firstPID, "the first transaction")
+	waitFor(t, firstApplied, "the first command")
+	secondPID, secondApplied, secondDone := r.inOpenTx(second, open, alongside...)
+	waiter := waitFor(t, secondPID, "the second transaction")
+
+	stat := admin(t)
+	require.Eventually(t, func() bool {
+		select {
+		case <-secondApplied:
+			return true
+		default:
+		}
+		err := stat.QueryRow(context.Background(), `SELECT $1::int = ANY(pg_blocking_pids($2::int))`, holder, waiter).Scan(&waited)
+		return err == nil && waited
+	}, 60*time.Second, 10*time.Millisecond)
+	close(release)
+	require.NoError(t, waitFor(t, firstDone, "the first commit"))
+	require.NoError(t, waitFor(t, secondDone, "the second commit"))
+	return waited
+}
+
+func TestATaskAndItsDeliverableInFlightTogetherEndUpLinked(t *testing.T) {
+	for name, taskFirst := range map[string]bool{"task first": true, "deliverable first": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newStoreRig(t)
+			tender, stage, dept, taskID, deliverable := newID(), newID(), newID(), newID(), newID()
+			var first, second readmodel.Command = readmodel.TaskCreated{Task: readmodel.Task{
+				TaskID: taskID, TenderID: tender, StageID: stage, NodeKey: "prep", DepartmentID: dept, AssigneeUserIDs: []uuid.UUID{},
+			}}, readmodel.Deliverable{
+				DeliverableID: deliverable, TenderID: tender, StageID: stage, DeliverableKey: "k", OwningDepartmentID: dept,
+				ContributingDepartmentIDs: []uuid.UUID{}, State: "in_preparation", PrepareNodeKey: sptr("prep"),
+				RecordVersion: 1, OccurredAt: t0, Seq: 1,
+			}
+			if !taskFirst {
+				first, second = second, first
+			}
+
+			waited := r.overlap(first, second, nil, nil)
+
+			assert.Equal(t, &deliverable, r.task(taskID).Deliver)
+			assert.True(t, waited, "the second command ran while the first transaction was open")
+		})
+	}
+}
+
+// A rebuild page writes a Tender's row and only later, in the same transaction, a command of the Tender that an event
+// transaction also serialises on.
+func TestARebuildPageAndAnEventOfOneTenderDoNotDeadlock(t *testing.T) {
+	r := newStoreRig(t)
+	tender := newID()
+	state := readmodel.TenderState{TenderID: tender, Seq: 1, State: "received", StateChangedAt: t0}
+	restricted := readmodel.TenderRestricted{TenderID: tender}
+
+	waited := r.overlap(state, restricted, []readmodel.Command{state}, []readmodel.Command{restricted})
+
+	assert.True(t, waited, "the event ran while the page was open")
+}
+
+func TestARestrictionAndAnOutcomeInFlightTogetherLeaveTheOutcomeRestricted(t *testing.T) {
+	for name, restrictionFirst := range map[string]bool{"restriction first": true, "outcome first": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newStoreRig(t)
+			tender := newID()
+			var first, second readmodel.Command = readmodel.TenderRestricted{TenderID: tender}, readmodel.Outcome{
+				OutcomeID: newID(), TenderID: tender, FinalState: "won", ClosedOn: t0, BidCostByCategory: map[string]string{},
+				Competitors: []readmodel.Competitor{}, RecordVersion: 1, Seq: 1,
+			}
+			if !restrictionFirst {
+				first, second = second, first
+			}
+			release, open := make(chan struct{}), make(chan struct{})
+			close(open)
+			firstPID, firstApplied, firstDone := r.inOpenTx(first, release)
+			holder := waitFor(t, firstPID, "the first transaction")
+			waitFor(t, firstApplied, "the first command")
+			secondPID, secondApplied, secondDone := r.inOpenTx(second, open)
+			waiter := waitFor(t, secondPID, "the second transaction")
+
+			// The second command either waits for the first transaction or runs to its end while the first is open.
+			stat, waited := admin(t), false
+			require.Eventually(t, func() bool {
+				select {
+				case <-secondApplied:
+					return true
+				default:
+				}
+				err := stat.QueryRow(context.Background(), `SELECT $1::int = ANY(pg_blocking_pids($2::int))`, holder, waiter).Scan(&waited)
+				return err == nil && waited
+			}, 60*time.Second, 10*time.Millisecond)
+			close(release)
+			require.NoError(t, waitFor(t, firstDone, "the first commit"))
+			require.NoError(t, waitFor(t, secondDone, "the second commit"))
+
+			var restricted bool
+			r.queryArgs(`SELECT restricted FROM rm_outcome WHERE tenant_id = $1 AND tender_id = $2`, []any{tender}, &restricted)
+			assert.True(t, restricted)
+			assert.True(t, waited, "the second command ran while the first transaction was open")
+		})
+	}
 }

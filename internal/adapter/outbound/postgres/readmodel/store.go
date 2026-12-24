@@ -130,6 +130,13 @@ func (s *Store) Purge(ctx context.Context, tenantID uuid.UUID, everything bool, 
 func (s *Store) Apply(ctx context.Context, tenantID uuid.UUID, generation int32, cmd readmodel.Command) error {
 	return s.run(ctx, func(q *sqlcgen.Queries) error {
 		w := writer{ctx: ctx, q: q, tenant: tenantID, generation: generation}
+		// Taken before the command writes a row: a transaction that holds rows of a Tender then holds its lock too, so
+		// two transactions of one Tender cannot deadlock.
+		if tenderID, ok := tenderOf(cmd); ok {
+			if err := w.lockTender(tenderID); err != nil {
+				return err
+			}
+		}
 		switch c := cmd.(type) {
 		case readmodel.TenderState:
 			return w.tenderState(c)
@@ -227,6 +234,48 @@ func (w writer) tenderReceived(c readmodel.TenderReceived) error {
 	return w.q.SetTenderReceivedAt(w.ctx, sqlcgen.SetTenderReceivedAtParams{
 		TenantID: w.tenant, Generation: w.generation, TenderID: c.TenderID, ReceivedAt: &c.ReceivedAt,
 	})
+}
+
+// tenderOf names the Tender whose rows cmd writes. The exchange rates belong to none.
+func tenderOf(cmd readmodel.Command) (uuid.UUID, bool) {
+	switch c := cmd.(type) {
+	case readmodel.TenderState:
+		return c.TenderID, true
+	case readmodel.TenderDetails:
+		return c.TenderID, true
+	case readmodel.TenderDepartments:
+		return c.TenderID, true
+	case readmodel.TenderReceived:
+		return c.TenderID, true
+	case readmodel.TenderRestricted:
+		return c.TenderID, true
+	case readmodel.Deliverable:
+		return c.TenderID, true
+	case readmodel.DeliverableAbandoned:
+		return c.TenderID, true
+	case readmodel.Section:
+		return c.TenderID, true
+	case readmodel.Record:
+		return c.TenderID, true
+	case readmodel.Outcome:
+		return c.TenderID, true
+	case readmodel.TaskCreated:
+		return c.TenderID, true
+	case readmodel.TaskClaimed:
+		return c.TenderID, true
+	case readmodel.TaskLeadFilled:
+		return c.TenderID, true
+	case readmodel.TaskReassigned:
+		return c.TenderID, true
+	case readmodel.TaskEnded:
+		return c.TenderID, true
+	}
+	return uuid.Nil, false
+}
+
+// lockTender serialises the transactions that write one Tender's rows of a generation until each ends.
+func (w writer) lockTender(tenderID uuid.UUID) error {
+	return w.q.LockTender(w.ctx, fmt.Sprintf("rm_tender:%s:%d:%s", w.tenant, w.generation, tenderID))
 }
 
 // tenderRestricted flags the Tender row and the Tender's outcome row (LLD §2.2 item 5).

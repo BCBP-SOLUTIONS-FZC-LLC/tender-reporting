@@ -37,6 +37,19 @@ func TestCompetitorsMergeNamesTrimmedAndIgnoringCaseAndShowTheMostRecentSpelling
 	assert.EqualValues(t, 3, groups[0]["appearances"])
 }
 
+func TestCompetitorsOfOneClosingDateShowTheSpellingOfTheLaterOutcomeIdInAnyRowOrder(t *testing.T) {
+	rows := []CompetitorRow{
+		{OutcomeID: o2, ClosedOn: closed(1), Name: "ACME"},
+		{OutcomeID: o3, ClosedOn: closed(1), Name: "AcMe"},
+		{OutcomeID: o1, ClosedOn: closed(1), Name: "acme"},
+	}
+	reversed := []CompetitorRow{rows[2], rows[1], rows[0]}
+
+	for _, in := range [][]CompetitorRow{rows, reversed} {
+		assert.Equal(t, "AcMe", groupsOf(t, competitorsDoc(t, in))[0]["name"])
+	}
+}
+
 func TestCompetitorsGiveTheLowestHighestAndMedianPricePerCurrency(t *testing.T) {
 	rows := []CompetitorRow{
 		{OutcomeID: o1, ClosedOn: closed(1), Name: "Acme", Price: rat(t, "10"), Currency: str("USD")},

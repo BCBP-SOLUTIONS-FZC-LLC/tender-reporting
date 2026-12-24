@@ -94,10 +94,10 @@ func TestDecodeTenderReceivedSetsReceivedAtOnceAndRestrictsWhenFlagged(t *testin
 	}))
 
 	assert.Equal(t, []Command{
+		TenderRestricted{TenderID: tenderID},
 		TenderState{TenderID: tenderID, Seq: 7, State: "received", StateChangedAt: at},
 		wantDetails(),
 		TenderReceived{TenderID: tenderID, ReceivedAt: at},
-		TenderRestricted{TenderID: tenderID},
 	}, cmds)
 }
 
@@ -112,7 +112,7 @@ func TestDecodeDetailsChangedAbsentFieldsAreNull(t *testing.T) {
 func TestDecodeDetailsChangedRestrictedFlagIsAlsoCommanded(t *testing.T) {
 	cmds := decode(t, StreamTender, "TenderDetailsChanged", map[string]any{"tender_id": tenderID, "chain_seq": 9, "restricted": true})
 
-	assert.Equal(t, []Command{TenderDetails{TenderID: tenderID, Seq: 9}, TenderRestricted{TenderID: tenderID}}, cmds)
+	assert.Equal(t, []Command{TenderRestricted{TenderID: tenderID}, TenderDetails{TenderID: tenderID, Seq: 9}}, cmds)
 }
 
 func TestDecodeTenderRestricted(t *testing.T) {
@@ -131,8 +131,8 @@ func TestDecodeDepartmentsKeepsTheSharedOnes(t *testing.T) {
 	})
 
 	assert.Equal(t, []Command{
-		TenderDepartments{TenderID: tenderID, Seq: 4, Version: 3, SharedDepartmentIDs: []uuid.UUID{deptA, deptC}},
 		TenderRestricted{TenderID: tenderID},
+		TenderDepartments{TenderID: tenderID, Seq: 4, Version: 3, SharedDepartmentIDs: []uuid.UUID{deptA, deptC}},
 	}, cmds)
 }
 
@@ -269,10 +269,10 @@ func TestDecodeOutcomeWithoutCategoriesHoldsAnEmptyObjectAndRestrictsWhenFlagged
 	cmds := decode(t, StreamTender, "TenderOutcomeRecorded", p)
 
 	require.Len(t, cmds, 2)
-	assert.Equal(t, map[string]string{}, cmds[0].(Outcome).BidCostByCategory)
-	assert.True(t, cmds[0].(Outcome).Restricted)
-	assert.Equal(t, []Competitor{}, cmds[0].(Outcome).Competitors)
-	assert.Equal(t, TenderRestricted{TenderID: tenderID}, cmds[1])
+	assert.Equal(t, map[string]string{}, cmds[1].(Outcome).BidCostByCategory)
+	assert.True(t, cmds[1].(Outcome).Restricted)
+	assert.Equal(t, []Competitor{}, cmds[1].(Outcome).Competitors)
+	assert.Equal(t, TenderRestricted{TenderID: tenderID}, cmds[0])
 }
 
 func TestDecodeExchangeRatesDropsChangedAt(t *testing.T) {

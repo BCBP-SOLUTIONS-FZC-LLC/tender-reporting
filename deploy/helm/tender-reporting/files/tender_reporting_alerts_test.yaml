@@ -424,3 +424,140 @@ tests:
   - eval_time: 75m
     alertname: TenderReportingFreshnessFastBurn
     exp_alerts: []
+# Quiet cases just under each threshold. 1% errors is below the 1.44% of the fast burn.
+- interval: 1m
+  input_series:
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="5xx", route="/api/v1/workload"}
+    values: 0+10x80
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+990x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingAvailabilityFastBurn
+    exp_alerts: []
+# 0.5% errors is below the 0.6% of the slow burn.
+- interval: 1m
+  input_series:
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="5xx", route="/api/v1/workload"}
+    values: 0+5x500
+  - series: platform_http_requests_total{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+995x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingAvailabilitySlowBurn
+    exp_alerts: []
+# 10% slow is below the 14.4% of the latency fast burns, 5% slow below the 6% of the slow burns.
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload", le="0.5"}
+    values: 0+90x80
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+100x80
+  alert_rule_test:
+  - eval_time: 75m
+    alertname: TenderReportingViewLatencyFastBurn
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload", le="0.5"}
+    values: 0+95x500
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/workload"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingViewLatencySlowBurn
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_http_request_duration_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report", le="2"}
+    values: 0+95x500
+  - series: platform_http_request_duration_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", status_class="2xx", route="/api/v1/analytics/:report"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingAnalyticsLatencySlowBurn
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_bucket{domain="tender_management", service="tender-reporting", environment="prod", stream="tender", le="60"}
+    values: 0+95x500
+  - series: tender_management_tender_reporting_event_apply_lag_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", stream="tender"}
+    values: 0+100x500
+  alert_rule_test:
+  - eval_time: 420m
+    alertname: TenderReportingFreshnessSlowBurn
+    exp_alerts: []
+# 40% of the engine calls failing is not more than half.
+- interval: 1m
+  input_series:
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="workflow-engine", outcome="error"}
+    values: 0+4x40
+  - series: platform_dependency_request_seconds_count{domain="tender_management", service="tender-reporting", environment="prod", dependency="workflow-engine", outcome="ok"}
+    values: 0+6x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingEngineDegraded
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: platform_dlq_depth{domain="tender_management", service="tender-reporting", environment="prod", queue="tender-reporting-q-dlq"}
+    values: 0x10
+  alert_rule_test:
+  - eval_time: 8m
+    alertname: TenderReportingDeadLetters
+    exp_alerts: []
+# A counter that stands still has no new failure.
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_rebuild_failures_total{domain="tender_management", service="tender-reporting", environment="prod"}
+    values: 1x5
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingRebuildFailing
+    exp_alerts: []
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_catalog_code_missing_total{domain="tender_management", service="tender-reporting", environment="prod", code="CONTRACTS"}
+    values: 1x40
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingCatalogCodeMissing
+    exp_alerts: []
+# A code is a label the service learns from a peer, so its series first appears already counting.
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_catalog_code_missing_total{domain="tender_management", service="tender-reporting", environment="prod", code="TENDER_BD"}
+    values: _ _ 1 1 1
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: TenderReportingCatalogCodeMissing
+    exp_alerts:
+    - exp_labels:
+        domain: tender_management
+        service: tender-reporting
+        environment: prod
+        code: TENDER_BD
+        severity: ticket
+      exp_annotations:
+        summary: The Catalog no longer knows the department code TENDER_BD
+        runbook_url: https://github.com/BCBP-SOLUTIONS-FZC-LLC/tender-reporting/blob/main/docs/runbooks.md#catalog-code
+# The last success is 5900 s old at 100 minutes, inside the 7200 s stale-after time.
+- interval: 1m
+  input_series:
+  - series: tender_management_tender_reporting_job_last_success_timestamp_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 100x200
+  - series: tender_management_tender_reporting_job_stale_after_seconds{domain="tender_management", service="tender-reporting", environment="prod", cronjob="inbox-prune"}
+    values: 7200x200
+  alert_rule_test:
+  - eval_time: 100m
+    alertname: TenderReportingJobStale
+    exp_alerts: []
+# Two restarts in the window are not more than three.
+- interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{namespace="tender-app", pod="tender-reporting-worker-a", container="tender-reporting-worker"}
+    values: 0x9 1x10 2x20
+  alert_rule_test:
+  - eval_time: 35m
+    alertname: TenderReportingPodRestarting
+    exp_alerts: []

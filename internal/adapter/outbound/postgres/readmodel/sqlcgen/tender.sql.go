@@ -12,6 +12,17 @@ import (
 	"github.com/google/uuid"
 )
 
+const lockTender = `-- name: LockTender :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Held to the end of the transaction by every command of a Tender, so the restriction and the outcome, and a task and
+// its Deliverable, see each other's row (LLD §2.2 items 5 and 9).
+func (q *Queries) LockTender(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockTender, lockKey)
+	return err
+}
+
 const setOutcomeRestricted = `-- name: SetOutcomeRestricted :exec
 UPDATE rm_outcome
 SET restricted = true

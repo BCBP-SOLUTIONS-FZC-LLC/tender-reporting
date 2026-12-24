@@ -24,24 +24,89 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestTheDependencyHistogramIsTheOnePlatformEventsRegistered(t *testing.T) {
-	reg := prometheus.NewRegistry()
-	_, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), reg)
-	require.NoError(t, err)
+func TestPlatformEventsAndTheServiceShareTheDependencyHistogramInEitherOrder(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	initEvents := func(t *testing.T, reg *prometheus.Registry) {
+		warnings, err := events.InitMetrics(events.MetricsIdentityFromLabels(gincommon.MetricsConstLabels()), reg)
+		require.NoError(t, err)
+		assert.Empty(t, warnings, "platform-events had a registration refused")
+	}
 
-	m, err := New(reg)
+	for name, eventsFirst := range map[string]bool{"platform-events first": true, "service first": false} {
+		t.Run(name, func(t *testing.T) {
+			reg := prometheus.NewRegistry()
+			if eventsFirst {
+				initEvents(t, reg)
+			}
+			m, err := New(reg)
+			require.NoError(t, err)
+			if !eventsFirst {
+				initEvents(t, reg)
+			}
+
+			m.DependencyRequest("catalog", "departments", "success", time.Millisecond)
+			// A cancelled call is recorded by platform-events and reaches no network.
+			queues, err := events.NewQueueInspector(events.QueueInspectorConfig{Region: "eu-west-1", EndpointURL: "http://127.0.0.1:1"})
+			require.NoError(t, err)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err = queues.Stats(ctx, "http://127.0.0.1:1/000000000000/q")
+			require.Error(t, err)
+
+			families, err := reg.Gather()
+			require.NoError(t, err)
+			bounds := map[string][]float64{}
+			for _, f := range families {
+				if f.GetName() != "platform_dependency_request_seconds" {
+					continue
+				}
+				for _, series := range f.GetMetric() {
+					for _, l := range series.GetLabel() {
+						if l.GetName() != "dependency" {
+							continue
+						}
+						for _, b := range series.GetHistogram().GetBucket() {
+							bounds[l.GetValue()] = append(bounds[l.GetValue()], b.GetUpperBound())
+						}
+					}
+				}
+			}
+			preset := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
+			assert.Equal(t, map[string][]float64{"catalog": preset, "sqs": preset}, bounds)
+		})
+	}
+}
+
+func TestTheCountersOfFixedNamesStartAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+
+	// increase() over a series that first appears at 1 is 0, so without these the first event would never alert.
+	_, err := New(reg)
 	require.NoError(t, err)
-	m.DependencyRequest("catalog", "departments", "success", time.Millisecond)
 
 	families, err := reg.Gather()
 	require.NoError(t, err)
-	var series int
+	got := map[string]float64{}
 	for _, f := range families {
-		if f.GetName() == "platform_dependency_request_seconds" {
-			series += len(f.GetMetric())
+		for _, m := range f.GetMetric() {
+			key := f.GetName()
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "event" {
+					key += " " + l.GetValue()
+				}
+			}
+			if m.GetCounter() != nil {
+				got[key] = m.GetCounter().GetValue()
+			}
 		}
 	}
-	assert.Equal(t, 1, series)
+	const p = "tender_management_tender_reporting_"
+	assert.Equal(t, map[string]float64{
+		p + "security_events_total tenancy_violation":   0,
+		p + "security_events_total caller_not_admitted": 0,
+		p + "rebuild_failures_total":                    0,
+	}, got)
 }
 
 func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
@@ -108,7 +173,11 @@ func TestMetricsAreRegisteredAndRecordedUnderTheServicePrefix(t *testing.T) {
 		require.True(t, ok, w.name)
 		f := families[i]
 		assert.Equal(t, w.kind, f.GetType().String(), w.name)
-		require.Len(t, f.GetMetric(), 1, w.name)
+		series := 1
+		if w.name == p+"security_events_total" {
+			series = 2 // both events exist from the start
+		}
+		require.Len(t, f.GetMetric(), series, w.name)
 		var labels []string
 		for _, l := range f.GetMetric()[0].GetLabel() {
 			if _, isConst := constLabels[l.GetName()]; !isConst {
@@ -210,4 +279,8 @@ func TestPushGroupsByCronJobWithPostSemantics(t *testing.T) {
 	assert.Equal(t, http.MethodPost, method, "POST keeps the series a failed run leaves unset")
 	assert.Equal(t, "/metrics/job/tender-reporting-jobs/cronjob/inbox-prune", path)
 	assert.NotEmpty(t, body)
+}
+
+func TestPushWithNoPushgatewayDoesNothing(t *testing.T) {
+	require.NoError(t, Push(context.Background(), "", "inbox-prune", prometheus.NewRegistry()))
 }
